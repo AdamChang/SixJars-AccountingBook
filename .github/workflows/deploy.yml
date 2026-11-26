@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   verify-tag:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,7 +37,7 @@ jobs:
 
   deploy:
     needs: ci
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Environment 限定只有 v* tag 能部署（deployment protection rule），WIF 也只信任這個 environment 的 tag。
     environment:
       name: production
