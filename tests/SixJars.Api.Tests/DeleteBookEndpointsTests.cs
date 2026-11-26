@@ -191,9 +191,12 @@ public class DeleteBookEndpointsTests(PostgresFixture postgres)
         var counts = new Dictionary<string, int>();
         foreach (var table in BookScopedTables.Concat(OwnedTables))
         {
+            // 表名無法參數化只能插值；來源是本檔寫死的常數清單，不是外部輸入，BookId 仍走 {0} 參數。
+#pragma warning disable EF1002
             counts[table] = await db.Database
                 .SqlQueryRaw<int>($"SELECT count(*)::int AS \"Value\" FROM \"{table}\" WHERE \"BookId\" = {{0}}", book.Id.Value)
                 .SingleAsync(Ct);
+#pragma warning restore EF1002
         }
 
         counts["Books"] = await db.Database
