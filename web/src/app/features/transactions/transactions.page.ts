@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSelectModule } from '@angular/material/select';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { EMPTY, catchError, filter, map, switchMap } from 'rxjs';
+import { EMPTY, catchError, filter, map, switchMap, tap } from 'rxjs';
 import { BookDto, TransactionDto } from '../../core/api/dto';
 import { TransactionApi } from '../../core/api/transaction-api';
 import { CurrentBook } from '../../core/book/current-book';
@@ -12,18 +12,20 @@ import { ApiError } from '../../core/errors/api-error';
 import { CONFLICT_MESSAGE, LOCKED_MESSAGE, NOT_FOUND_MESSAGE } from '../../core/errors/messages';
 import { Notifier } from '../../core/errors/notifier';
 import { confirm } from '../../shared/confirm-dialog';
-import { budgetMonthOf, parseBudgetMonth } from '../../shared/dates';
+import { budgetMonthOf, formatBudgetMonth, parseBudgetMonth } from '../../shared/dates';
 import { formatAmount } from '../../shared/money';
 import { MonthNav } from '../../shared/month-nav';
-import { editTransaction } from './edit-transaction-dialog';
+import { EditTransactionDialogResult, editTransaction } from './edit-transaction-dialog';
 import { TransactionForm } from './transaction-form';
-import { TransactionList } from './transaction-list';
+import { TransactionHighlight, TransactionList } from './transaction-list';
 import { KIND_RULES } from './transaction-rules';
 
 // query param 不存在時為 null
 function queryParam(route: ActivatedRoute, name: string) {
   return toSignal(route.queryParamMap.pipe(map(params => params.get(name))), { requireSync: true });
 }
+
+const SAVED_BUT_FILTERED_MESSAGE = '已儲存，但不符合目前的篩選條件';
 
 const bySortOrder = (a: { sortOrder: number }, b: { sortOrder: number }) => a.sortOrder - b.sortOrder;
 
@@ -91,6 +93,10 @@ export class TransactionsPage {
     return book !== undefined && !book.accounts.some(account => account.archivedAt === null);
   });
 
+  // 存檔後等清單重新載入完成，再決定高亮或提示；載入失敗時留到下次載入再處理
+  private pendingHighlight: { dto: TransactionDto; scroll: boolean } | null = null;
+  protected readonly highlight = signal<TransactionHighlight | null>(null);
+
   // 載入失敗時 interceptor 已通知，保留上一次的清單
   protected readonly transactions = toSignal(
     toObservable(computed(() => ({
@@ -99,7 +105,10 @@ export class TransactionsPage {
       filter: { tagId: this.filterTag()?.id, categoryId: this.filterCategory()?.id, accountId: this.filterAccount()?.id },
       reload: this.reload(),
     }))).pipe(
-      switchMap(({ bookId, month, filter }) => this.transactionApi.list(bookId, month, filter).pipe(catchError(() => EMPTY))),
+      switchMap(({ bookId, month, filter }) => this.transactionApi.list(bookId, month, filter).pipe(
+        tap(list => this.resolveHighlight(list, month)),
+        catchError(() => EMPTY),
+      )),
     ),
     { initialValue: [] as TransactionDto[] },
   );
@@ -121,15 +130,16 @@ export class TransactionsPage {
   }
 
   // 頂端表單只負責新增
-  protected onSaved(): void {
-    this.reloadList();
+  // 新增只高亮、不捲動：表單把焦點放回金額欄，捲走會和連續記帳打架
+  protected onSaved(dto: TransactionDto): void {
+    this.reloadWithHighlight(dto, false);
   }
 
   // 換帳本或月份時 MatDialog 預設隨導覽關閉
   protected edit(book: BookDto, transaction: TransactionDto): void {
     editTransaction(this.dialog, { book, transaction })
-      .pipe(filter(result => result !== undefined), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => this.reloadList());
+      .pipe(filter((result): result is EditTransactionDialogResult => result !== undefined), takeUntilDestroyed(this.destroyRef))
+      .subscribe(result => result === 'stale' ? this.reloadList() : this.reloadWithHighlight(result, true));
   }
 
   protected remove(transaction: TransactionDto): void {
@@ -165,6 +175,27 @@ export class TransactionsPage {
       case 'domain':
         this.notifier.show(error.code === 'locked' ? LOCKED_MESSAGE : error.message);
         break;
+    }
+  }
+
+  private reloadWithHighlight(dto: TransactionDto, scroll: boolean): void {
+    this.pendingHighlight = { dto, scroll };
+    this.reloadList();
+  }
+
+  // 只處理一次；沒有待高亮的載入（換月份、篩選、刪除）一律清掉，免得重建的列重播動畫
+  private resolveHighlight(list: TransactionDto[], month: number): void {
+    const pending = this.pendingHighlight;
+    this.pendingHighlight = null;
+    if (pending !== null && list.some(transaction => transaction.id === pending.dto.id)) {
+      this.highlight.set({ id: pending.dto.id, scroll: pending.scroll });
+      return;
+    }
+    this.highlight.set(null);
+    if (pending !== null) {
+      this.notifier.show(pending.dto.budgetMonth === month
+        ? SAVED_BUT_FILTERED_MESSAGE
+        : `已記錄到 ${formatBudgetMonth(pending.dto.budgetMonth)}，目前清單看不到`);
     }
   }
 
