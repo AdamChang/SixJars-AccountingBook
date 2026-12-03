@@ -49,6 +49,12 @@ tr.mat-mdc-row.not-editable { cursor: default; }
 }
 app-tag-chip { margin-right: 4px; vertical-align: middle; }
 
+// 金額欄靠右，排序箭頭與文字一起靠右
+th.amount .mat-sort-header-container { justify-content: flex-end; }
+
+// 寬螢幕用表頭排序，窄螢幕才顯示選單
+.sort-field { display: none; }
+
 // 窄螢幕：同一個 table 改排成兩行清單（不另寫一份 DOM，點擊、刪除、鎖帳行為共用）
 //   第一行：類型 分類            │ 金額 操作
 //   第二行：日期 帳戶 備註        │
@@ -62,6 +68,12 @@ app-tag-chip { margin-right: 4px; vertical-align: middle; }
 
   tr.mat-mdc-header-row {
     display: none;
+  }
+
+  .sort-field {
+    display: block;
+    width: 11em;
+    margin: 8px 0 4px auto;
   }
 
   tr.mat-mdc-row {

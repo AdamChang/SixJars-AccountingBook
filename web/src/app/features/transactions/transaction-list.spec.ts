@@ -1,10 +1,13 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
 import { MatButtonHarness } from '@angular/material/button/testing';
+import { MatSelectHarness } from '@angular/material/select/testing';
+import { MatSortHarness } from '@angular/material/sort/testing';
 import { MatTableHarness } from '@angular/material/table/testing';
 import { BookDto, TransactionDto, TransactionInput } from '../../core/api/dto';
 import { BOOK, transactionDtoFrom } from './testing/book-fixture';
 import { TransactionList } from './transaction-list';
+import { SORT_STORAGE_KEY } from './transaction-sort-preference';
 
 function tx(overrides: Partial<TransactionInput> & { id?: string; createdVia?: string }): TransactionDto {
   const { id, createdVia, ...input } = overrides;
@@ -18,6 +21,8 @@ function tx(overrides: Partial<TransactionInput> & { id?: string; createdVia?: s
 }
 
 describe('TransactionList', () => {
+  beforeEach(() => localStorage.clear());
+
   async function setup(
     transactions: TransactionDto[], book: BookDto = BOOK, filtered = false,
   ) {
@@ -146,9 +151,9 @@ describe('TransactionList', () => {
     expect(edit).not.toHaveBeenCalled();
   });
 
-  it('keeps_backend_order', async () => {
+  it('sorts_by_date_ascending_by_default', async () => {
     const { cellTexts } = await setup([tx({ id: 'a', date: '2026-03-20' }), tx({ id: 'b', date: '2026-03-01' })]);
-    expect((await cellTexts()).map(row => row[0])).toEqual(['03/20', '03/01']);
+    expect((await cellTexts()).map(row => row[0])).toEqual(['03/01', '03/20']);
   });
 
   it('locked_rows_cannot_be_edited_or_deleted', async () => {
@@ -213,5 +218,52 @@ describe('TransactionList', () => {
   it('shows_empty_message', async () => {
     const { element } = await setup([]);
     expect(element.textContent).toContain('這個月還沒有交易');
+  });
+  describe('sorting', () => {
+    // 金額欄的文字可以分辨每一列：a=-300、b=-100（同一天，a 先建立）、c=50（較早的日期）
+    const list = () => [
+      tx({ id: 'b', date: '2026-03-15', amount: -100 }),
+      tx({ id: 'a', date: '2026-03-15', amount: -300 }),
+      tx({ id: 'c', date: '2026-03-01', amount: 50, kind: 'Income' }),
+    ];
+    const amounts = async (cellTexts: () => Promise<string[][]>) => (await cellTexts()).map(row => row[4]);
+    const header = async (loader: Awaited<ReturnType<typeof setup>>['loader'], label: string) =>
+      (await (await loader.getHarness(MatSortHarness)).getSortHeaders({ label }))[0];
+
+    it('date_header_sorts_descending_first_then_toggles_and_saves', async () => {
+      const { loader, cellTexts } = await setup(list());
+      await (await header(loader, '日期')).click();
+      expect(await amounts(cellTexts)).toEqual(['-100', '-300', '50']);
+      expect(localStorage.getItem(SORT_STORAGE_KEY)).toBe('date-desc');
+      await (await header(loader, '日期')).click();
+      expect(await amounts(cellTexts)).toEqual(['50', '-300', '-100']);
+      expect(localStorage.getItem(SORT_STORAGE_KEY)).toBe('date-asc');
+    });
+
+    it('amount_header_sorts_largest_absolute_first', async () => {
+      const { loader, cellTexts } = await setup(list());
+      await (await header(loader, '金額')).click();
+      expect(await amounts(cellTexts)).toEqual(['-300', '-100', '50']);
+      expect(localStorage.getItem(SORT_STORAGE_KEY)).toBe('amount-desc');
+    });
+
+    it('narrow_screen_select_changes_sort', async () => {
+      const { loader, cellTexts } = await setup(list());
+      const select = await loader.getHarness(MatSelectHarness.with({ selector: '.sort-select' }));
+      await select.clickOptions({ text: '金額 小→大' });
+      expect(await amounts(cellTexts)).toEqual(['50', '-100', '-300']);
+      expect(localStorage.getItem(SORT_STORAGE_KEY)).toBe('amount-asc');
+    });
+
+    it('restores_saved_sort_in_header_and_select', async () => {
+      localStorage.setItem(SORT_STORAGE_KEY, 'amount-desc');
+      const { loader, cellTexts } = await setup(list());
+      expect(await amounts(cellTexts)).toEqual(['-300', '-100', '50']);
+      const active = (await (await loader.getHarness(MatSortHarness)).getActiveHeader())!;
+      expect(await active.getLabel()).toBe('金額');
+      expect(await active.getSortDirection()).toBe('desc');
+      const select = await loader.getHarness(MatSelectHarness.with({ selector: '.sort-select' }));
+      expect(await select.getValueText()).toBe('金額 大→小');
+    });
   });
 });
