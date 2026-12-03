@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, output,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
@@ -20,6 +22,9 @@ const SORT_OPTIONS = [
   { value: 'amount-desc', label: '金額 大→小' },
   { value: 'amount-asc', label: '金額 小→大' },
 ] as const;
+
+// 存檔後要標示的那一筆；scroll 只在編輯後為 true，新增時不捲動以免和連續記帳的焦點打架
+export interface TransactionHighlight { id: string; scroll: boolean }
 
 interface TransactionRow {
   dto: TransactionDto;
@@ -50,6 +55,7 @@ export class TransactionList {
   readonly book = input.required<BookDto>();
   // 條件已經顯示在選單上，空清單只需要說明是被篩選掉的（transaction filters Q9、F4）
   readonly filtered = input(false);
+  readonly highlight = input<TransactionHighlight | null>(null);
   readonly edit = output<TransactionDto>();
   readonly remove = output<TransactionDto>();
 
@@ -57,6 +63,26 @@ export class TransactionList {
   protected readonly sort = this.preference.sort;
   protected readonly sortValue = computed(() => serializeSort(this.sort()));
   protected readonly sortOptions = SORT_OPTIONS;
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  // 以 highlight 物件本身為 source：新物件（即使是同一筆）就重新套用；
+  // 改排序時清掉，因為列會重建、動畫會重播
+  protected readonly flashId = linkedSignal<TransactionHighlight | null, string | null>({
+    source: this.highlight,
+    computation: highlight => highlight?.id ?? null,
+  });
+
+  constructor() {
+    effect(() => {
+      if (this.highlight()?.scroll) {
+        // 等列渲染完成；已經在畫面內就不捲動（block: nearest）
+        afterNextRender(() => {
+          this.host.nativeElement.querySelector('tr.highlighted')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }, { injector: this.injector });
+      }
+    });
+  }
 
   protected readonly columns = ['date', 'kind', 'account', 'category', 'amount', 'note', 'actions'];
   protected readonly emptyMessage = computed(() => this.filtered() ? '這個月沒有符合篩選條件的交易' : '這個月還沒有交易');
@@ -113,6 +139,7 @@ export class TransactionList {
 
   private applySort(sort: TransactionSort): void {
     this.preference.set(sort);
+    this.flashId.set(null);
   }
 
   protected onRowClick(row: TransactionRow): void {
