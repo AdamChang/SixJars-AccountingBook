@@ -40,10 +40,10 @@ describe('EditTransactionDialog', () => {
     expect(form.book()).toBe(BOOK);
   });
 
-  it('closes_as_saved', async () => {
+  it('closes_with_saved_transaction', async () => {
     const { form, close } = await open();
     form.saved.emit(TX);
-    expect(close).toHaveBeenCalledExactlyOnceWith('saved');
+    expect(close).toHaveBeenCalledExactlyOnceWith(TX);
   });
 
   it('closes_as_stale', async () => {
