@@ -6,7 +6,7 @@ import { MatSortHarness } from '@angular/material/sort/testing';
 import { MatTableHarness } from '@angular/material/table/testing';
 import { BookDto, TransactionDto, TransactionInput } from '../../core/api/dto';
 import { BOOK, transactionDtoFrom } from './testing/book-fixture';
-import { TransactionList } from './transaction-list';
+import { TransactionHighlight, TransactionList } from './transaction-list';
 import { SORT_STORAGE_KEY } from './transaction-sort-preference';
 
 function tx(overrides: Partial<TransactionInput> & { id?: string; createdVia?: string }): TransactionDto {
@@ -25,11 +25,13 @@ describe('TransactionList', () => {
 
   async function setup(
     transactions: TransactionDto[], book: BookDto = BOOK, filtered = false,
+    highlight: TransactionHighlight | null = null,
   ) {
     const fixture: ComponentFixture<TransactionList> = TestBed.createComponent(TransactionList);
     fixture.componentRef.setInput('filtered', filtered);
     fixture.componentRef.setInput('transactions', transactions);
     fixture.componentRef.setInput('book', book);
+    fixture.componentRef.setInput('highlight', highlight);
     const edit = vi.fn();
     const remove = vi.fn();
     fixture.componentInstance.edit.subscribe(edit);
@@ -38,7 +40,7 @@ describe('TransactionList', () => {
     await fixture.whenStable();
     const rows = async () => (await loader.getHarness(MatTableHarness)).getRows();
     const cellTexts = async () => (await loader.getHarness(MatTableHarness)).getCellTextByIndex();
-    return { loader, edit, remove, rows, cellTexts, element: fixture.nativeElement as HTMLElement };
+    return { fixture, loader, edit, remove, rows, cellTexts, element: fixture.nativeElement as HTMLElement };
   }
 
   it('shows_tag_chips_in_sort_order_before_note_including_archived', async () => {
@@ -264,6 +266,49 @@ describe('TransactionList', () => {
       expect(await active.getSortDirection()).toBe('desc');
       const select = await loader.getHarness(MatSelectHarness.with({ selector: '.sort-select' }));
       expect(await select.getValueText()).toBe('金額 大→小');
+    });
+  });
+  describe('highlight', () => {
+    // jsdom 沒有 scrollIntoView
+    let scrollIntoView: ReturnType<typeof vi.fn<Element['scrollIntoView']>>;
+    beforeEach(() => {
+      scrollIntoView = vi.fn<Element['scrollIntoView']>();
+      Element.prototype.scrollIntoView = scrollIntoView;
+    });
+    afterEach(() => {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
+    const two = () => [tx({ id: 'a', amount: -300 }), tx({ id: 'b', amount: -100 })];
+    const highlighted = (element: HTMLElement) =>
+      [...element.querySelectorAll('tr.mat-mdc-row')].map(row => row.classList.contains('highlighted'));
+
+    it('marks_highlighted_row_without_scrolling', async () => {
+      const { element } = await setup(two(), BOOK, false, { id: 'b', scroll: false });
+      expect(highlighted(element)).toEqual([false, true]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('scrolls_highlighted_row_into_view_when_requested', async () => {
+      const { element } = await setup(two(), BOOK, false, { id: 'b', scroll: true });
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', behavior: 'smooth' });
+      expect(scrollIntoView.mock.contexts[0]).toBe(element.querySelector('tr.highlighted'));
+    });
+
+    it('clears_highlight_when_sort_changes', async () => {
+      const { element, loader } = await setup(two(), BOOK, false, { id: 'b', scroll: false });
+      const [dateHeader] = await (await loader.getHarness(MatSortHarness)).getSortHeaders({ label: '日期' });
+      await dateHeader.click();
+      expect(element.querySelector('tr.highlighted')).toBeNull();
+    });
+
+    it('reapplies_when_given_a_new_highlight_for_the_same_row', async () => {
+      const { element, loader, fixture } = await setup(two(), BOOK, false, { id: 'b', scroll: false });
+      const [dateHeader] = await (await loader.getHarness(MatSortHarness)).getSortHeaders({ label: '日期' });
+      await dateHeader.click();
+      fixture.componentRef.setInput('highlight', { id: 'b', scroll: false });
+      await fixture.whenStable();
+      expect(element.querySelector('tr.highlighted')).not.toBeNull();
     });
   });
 });

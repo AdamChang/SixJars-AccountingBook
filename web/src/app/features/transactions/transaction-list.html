@@ -61,6 +61,7 @@
     <tr mat-header-row *matHeaderRowDef="columns"></tr>
     <tr mat-row *matRowDef="let row; columns: columns"
         [class.locked]="row.locked"
+        [class.highlighted]="row.dto.id === flashId()"
         [class.not-editable]="row.notEditableReason !== null"
         [attr.title]="row.notEditableReason"
         (click)="onRowClick(row)"></tr>
