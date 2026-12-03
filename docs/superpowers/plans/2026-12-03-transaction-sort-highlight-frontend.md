@@ -448,9 +448,9 @@ git commit -m "feat(web): 交易清單可依日期、金額排序，窄螢幕改
 ```ts
   describe('highlight', () => {
     // jsdom 沒有 scrollIntoView
-    let scrollIntoView: ReturnType<typeof vi.fn>;
+    let scrollIntoView: ReturnType<typeof vi.fn<Element['scrollIntoView']>>;
     beforeEach(() => {
-      scrollIntoView = vi.fn();
+      scrollIntoView = vi.fn<Element['scrollIntoView']>();
       Element.prototype.scrollIntoView = scrollIntoView;
     });
     afterEach(() => {
@@ -590,7 +590,7 @@ git commit -m "feat(web): 編輯對話框存檔時帶回交易，供清單高亮
   2b. 最外層 `describe('TransactionsPage')` 加上 jsdom 缺少的 `scrollIntoView` stub。這一定要放在**最外層**：編輯對話框的測試（`reloads_when_closed_as_saved`、`highlights_and_scrolls_after_edit`）也會觸發捲動，`afterNextRender` 裡對 `undefined` 呼叫會丟出 TypeError。
 ```ts
   beforeEach(() => {
-    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn<Element['scrollIntoView']>();
   });
   // 併入既有的 afterEach
   afterEach(() => {
@@ -737,9 +737,22 @@ git commit -m "feat(web): 存檔後高亮剛存的交易，不在目前清單時
 
 > **Checkpoint C**：功能完成。
 
+## 執行紀錄（2026-12-04 回寫）
+
+依「committed code 才是權威」，以下記錄執行時和上面 snippet 不同的地方：
+
+- **`vi.fn()` 必須帶型別參數**（T4、T6）：Vitest 5 中，未帶型別的 `vi.fn()` 推斷為 `Mock<Procedure | Constructable>`，無法指定給 `Element.prototype.scrollIntoView`（TS2322）。已改成 `vi.fn<Element['scrollIntoView']>()`，上面的 snippet 也已同步更新。T4 Step 2 實際看到兩個編譯錯誤：預期中的「`TransactionHighlight` 未匯出」，以及這個型別錯誤。修掉型別錯誤後，才只剩預期中的失敗原因。
+- **T6 有兩條測試在 Step 2 就會通過**：`does_not_highlight_when_stale`、`clears_highlight_on_next_load`。原因是 `highlight` 的初始值本來就是 null。它們是防止退化的保護，不是驅動實作的測試。已經用變異測試確認 `clears_highlight_on_next_load` 有效：拿掉 `resolveHighlight` 中的 `this.highlight.set(null)` 後它會失敗。
+- **變異測試**：
+  - T4 拿掉 `applySort` 中的 `this.flashId.set(null)`，`clears_highlight_when_sort_changes` 失敗。
+  - T6 的變異見上一點。
+  - 兩次變異都已還原，最後才 commit。
+- **每個 Task 實際的全部測試數字**和預測完全一致：480 → 485 → 489 → 493 → 493 → 499。
+- **手動驗證尚未執行**：需要本機 https 加上 Google 登入，自動化工具無法代為登入。
+
 ## 完成後的驗證
-- [ ] `npx ng test --watch=false`：**Test Files 52 passed、Tests 499 passed**（基準線 50／470；測試數量是預測值，以實際執行結果為準，但不得低於基準線）。
-- [ ] `npx ng build`：成功，沒有新的 warning。
+- [x] `npx ng test --watch=false`：**Test Files 52 passed、Tests 499 passed**（基準線 50／470；測試數量是預測值，以實際執行結果為準，但不得低於基準線）。
+- [x] `npx ng build`：成功，沒有新的 warning。
 - [ ] `git status --short`：乾淨。
 - [ ] `git log master..HEAD --oneline`：spec／計畫的 docs commit，加上 T1–T6 共 6 個 feat commit。
 
