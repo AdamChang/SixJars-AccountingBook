@@ -21,6 +21,7 @@ import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EditTransactionDialog } from './edit-transaction-dialog';
 import { BOOK, transactionDtoFrom } from './testing/book-fixture';
 import { TransactionForm } from './transaction-form';
+import { TransactionList } from './transaction-list';
 import { TransactionsPage } from './transactions.page';
 
 const TX: TransactionDto = transactionDtoFrom(
@@ -79,6 +80,7 @@ async function setup(url: string, closedWith: () => unknown = () => true, book: 
       await fixture.whenStable();
     },
     form: () => fixture.debugElement.query(By.directive(TransactionForm)).componentInstance as TransactionForm,
+    list: () => fixture.debugElement.query(By.directive(TransactionList)).componentInstance as TransactionList,
     async clickRow() {
       el.querySelector<HTMLElement>('tr.mat-mdc-row')!.click();
       await fixture.whenStable();
@@ -97,9 +99,15 @@ async function setup(url: string, closedWith: () => unknown = () => true, book: 
 }
 
 describe('TransactionsPage', () => {
+  // 編輯後會捲動到那一列；jsdom 沒有 scrollIntoView，放在最外層因為編輯對話框的測試也會觸發
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn<Element['scrollIntoView']>();
+  });
+
   afterEach(() => {
     TestBed.inject(HttpTestingController).verify();
     vi.useRealTimers();
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   it('loads_transactions_for_query_month', async () => {
@@ -318,6 +326,52 @@ describe('TransactionsPage', () => {
     await page.flushList(202603, [TX]);
   });
 
+  describe('highlight after save', () => {
+    it('highlights_created_transaction_without_scrolling', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603');
+      await page.flushList(202603, []);
+      page.form().saved.emit(TX);
+      await page.stable();
+      await page.flushList(202603, [TX]);
+      expect(page.list().highlight()).toEqual({ id: 'tx-1', scroll: false });
+      expect(page.notifier.show).not.toHaveBeenCalled();
+    });
+
+    it('notifies_when_saved_to_another_month', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603');
+      await page.flushList(202603, []);
+      page.form().saved.emit({ ...TX, date: '2026-02-28', budgetMonth: 202602 });
+      await page.stable();
+      await page.flushList(202603, []);
+      expect(page.notifier.show).toHaveBeenCalledExactlyOnceWith('已記錄到 2026/02，目前清單看不到');
+      expect(page.list().highlight()).toBeNull();
+    });
+
+    it('notifies_when_saved_but_filtered_out', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603&tag=tag-trip');
+      const url = `${listUrl(202603)}&tagId=tag-trip`;
+      page.httpTesting.expectOne(url).flush([]);
+      await page.stable();
+      page.form().saved.emit(TX);
+      await page.stable();
+      page.httpTesting.expectOne(url).flush([]);
+      await page.stable();
+      expect(page.notifier.show).toHaveBeenCalledExactlyOnceWith('已儲存，但不符合目前的篩選條件');
+    });
+
+    it('clears_highlight_on_next_load', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603');
+      await page.flushList(202603, []);
+      page.form().saved.emit(TX);
+      await page.stable();
+      await page.flushList(202603, [TX]);
+      await TestBed.inject(Router).navigateByUrl('/books/book-1/transactions?month=202604');
+      await page.stable();
+      await page.flushList(202604, [TX]);
+      expect(page.list().highlight()).toBeNull();
+    });
+  });
+
   it('create_form_never_enters_edit_mode', async () => {
     const page = await setup('/books/book-1/transactions?month=202603', CANCELLED);
     await page.flushList(202603, [TX]);
@@ -335,11 +389,30 @@ describe('TransactionsPage', () => {
       }));
     });
 
-    it.each(['saved', 'stale'])('reloads_when_closed_as_%s', async result => {
+    it.each([
+      { name: 'saved', result: TX as unknown },
+      { name: 'stale', result: 'stale' as unknown },
+    ])('reloads_when_closed_as_$name', async ({ result }) => {
       const page = await setup('/books/book-1/transactions?month=202603', () => result);
       await page.flushList(202603, [TX]);
       await page.clickRow();
       await page.flushList(202603, [TX]);
+    });
+
+    it('highlights_and_scrolls_after_edit', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603', () => TX);
+      await page.flushList(202603, [TX]);
+      await page.clickRow();
+      await page.flushList(202603, [TX]);
+      expect(page.list().highlight()).toEqual({ id: 'tx-1', scroll: true });
+    });
+
+    it('does_not_highlight_when_stale', async () => {
+      const page = await setup('/books/book-1/transactions?month=202603', () => 'stale');
+      await page.flushList(202603, [TX]);
+      await page.clickRow();
+      await page.flushList(202603, [TX]);
+      expect(page.list().highlight()).toBeNull();
     });
 
     it('does_not_reload_when_cancelled', async () => {

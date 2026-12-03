@@ -46,12 +46,13 @@
     </p>
   }
   <section class="form-section ledger-sheet">
-    <app-transaction-form [book]="book" (saved)="onSaved()" />
+    <app-transaction-form [book]="book" (saved)="onSaved($event)" />
   </section>
   <app-transaction-list class="ledger-sheet"
     [transactions]="transactions()"
     [book]="book"
     [filtered]="hasFilter()"
+    [highlight]="highlight()"
     (edit)="edit(book, $event)"
     (remove)="remove($event)" />
 }
