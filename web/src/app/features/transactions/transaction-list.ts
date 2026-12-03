@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSelectModule } from '@angular/material/select';
+import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTableModule } from '@angular/material/table';
 import { BookDto, TagDto, TransactionDto } from '../../core/api/dto';
 import { recordedByAgent } from '../../shared/agent-origin';
@@ -8,6 +10,16 @@ import { formatAmount } from '../../shared/money';
 import { TagChip } from '../../shared/tag-chip';
 import { sortTags } from '../../shared/tags';
 import { KIND_RULES, NOT_EDITABLE_MESSAGE, categoryLabel, isLocked } from './transaction-rules';
+import { TransactionSort, parseSort, serializeSort, sortTransactions } from './transaction-sort';
+import { TransactionSortPreference } from './transaction-sort-preference';
+
+// 窄螢幕看不到表頭，用選單提供同樣的四種排序
+const SORT_OPTIONS = [
+  { value: 'date-desc', label: '日期 新→舊' },
+  { value: 'date-asc', label: '日期 舊→新' },
+  { value: 'amount-desc', label: '金額 大→小' },
+  { value: 'amount-asc', label: '金額 小→大' },
+] as const;
 
 interface TransactionRow {
   dto: TransactionDto;
@@ -29,7 +41,7 @@ interface TransactionRow {
 @Component({
   selector: 'app-transaction-list',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatButtonModule, MatIconModule, MatTableModule, TagChip],
+  imports: [MatButtonModule, MatIconModule, MatSelectModule, MatSortModule, MatTableModule, TagChip],
   templateUrl: './transaction-list.html',
   styleUrl: './transaction-list.scss',
 })
@@ -41,6 +53,11 @@ export class TransactionList {
   readonly edit = output<TransactionDto>();
   readonly remove = output<TransactionDto>();
 
+  private readonly preference = inject(TransactionSortPreference);
+  protected readonly sort = this.preference.sort;
+  protected readonly sortValue = computed(() => serializeSort(this.sort()));
+  protected readonly sortOptions = SORT_OPTIONS;
+
   protected readonly columns = ['date', 'kind', 'account', 'category', 'amount', 'note', 'actions'];
   protected readonly emptyMessage = computed(() => this.filtered() ? '這個月沒有符合篩選條件的交易' : '這個月還沒有交易');
 
@@ -48,7 +65,7 @@ export class TransactionList {
     const book = this.book();
     const accountName = (id: string | null) => book.accounts.find(account => account.id === id)?.name ?? '';
     const fundName = (id: string) => book.planningFunds.find(fund => fund.id === id)?.name ?? '';
-    return this.transactions().map(dto => {
+    return sortTransactions(this.transactions(), this.sort()).map(dto => {
       const rule = KIND_RULES[dto.kind];
       const account = accountName(dto.accountId);
       const counter = dto.counterAccountId === null ? null : accountName(dto.counterAccountId);
@@ -82,6 +99,21 @@ export class TransactionList {
       };
     });
   });
+
+  // MatSort 只當 UI；資料由 rows 依偏好排序。matSortDisableClear 下不會有空方向
+  protected onSortChange(sort: Sort): void {
+    if (sort.direction !== '') {
+      this.applySort({ key: sort.active as TransactionSort['key'], direction: sort.direction });
+    }
+  }
+
+  protected onSortSelect(value: string): void {
+    this.applySort(parseSort(value));
+  }
+
+  private applySort(sort: TransactionSort): void {
+    this.preference.set(sort);
+  }
 
   protected onRowClick(row: TransactionRow): void {
     if (!row.locked && row.notEditableReason === null) {
