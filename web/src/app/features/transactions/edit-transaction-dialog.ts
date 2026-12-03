@@ -6,10 +6,11 @@ import { BookDto, TransactionDto } from '../../core/api/dto';
 import { TransactionForm } from './transaction-form';
 
 export interface EditTransactionDialogData { book: BookDto; transaction: TransactionDto }
-// saved：已更新；stale：版本過期或已被刪除（表單已通知）。兩者都要重新載入清單；取消時為 undefined
-export type EditTransactionDialogResult = 'saved' | 'stale';
+// 存檔：帶回存好的交易，頁面用來高亮；stale：版本過期或已被刪除（表單已通知）。
+// 兩者都要重新載入清單；取消時為 undefined
+export type EditTransactionDialogResult = TransactionDto | 'stale';
 
-// 在對話框編輯，清單不必捲動，關閉後停在原本的位置
+// 在對話框編輯，關閉後清單停在原本的位置；只有那一列不在畫面內時（例如改了日期）才捲過去
 @Component({
   selector: 'app-edit-transaction-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -19,7 +20,7 @@ export type EditTransactionDialogResult = 'saved' | 'stale';
       <app-transaction-form
         [book]="data.book"
         [editing]="data.transaction"
-        (saved)="dialogRef.close('saved')"
+        (saved)="dialogRef.close($event)"
         (cancelled)="dialogRef.close()"
         (stale)="dialogRef.close('stale')" />
     </mat-dialog-content>
