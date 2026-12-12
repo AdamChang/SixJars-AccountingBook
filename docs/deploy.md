@@ -21,6 +21,7 @@
    - [7.3 發版](#73-發版)
    - [7.4 第一次部署之後](#74-第一次部署之後)
    - [7.5 回滾](#75-回滾)
+   - [7.6 DataProtection 金鑰改用 Cloud KMS 加密（既有部署升級）](#76-dataprotection-金鑰改用-cloud-kms-加密既有部署升級)
 8. [閒置與喚醒：預設不設定 Cloud Scheduler](#8-閒置與喚醒預設不設定-cloud-scheduler)
 9. [首次搬家：匯入舊 Excel](#9-首次搬家匯入舊-excel)
    - [補匯前一年的 Excel](#補匯前一年的-excel)
@@ -395,7 +396,7 @@ Remove-Item secret.txt
 2. 重跑 `ci.yml`（後端與前端的全部測試）。
 3. 以 Workload Identity Federation 登入 GCP（GitHub 不存 service account key）。
 4. 在 runner 上 build image，檢查有 `Asia/Taipei` 時區檔、沒有舊 Excel，推到 Artifact Registry（版本 tag 與 commit SHA 各一個 tag）。
-5. `gcloud run deploy`：runtime SA `sixjars-run`，startup probe 為 `/health/ready`。
+5. `gcloud run deploy`：runtime SA `sixjars-run`，startup probe 為 `/health/ready`，`DataProtection__KmsKeyName` 指向 `sixjars/dataprotection` KMS key。
 6. smoke test：`/health` 與 `/health/ready` 都要回 200，首頁要帶 HSTS、CSP 等安全標頭。
 
 ### 7.1 一次性 GCP 設定
@@ -412,11 +413,16 @@ gcloud auth login
 | 資源 | 內容 |
 |---|---|
 | Artifact Registry `asia-east1/sixjars` | Docker repo；cleanup policy 只保留最近 3 個版本（GCP 每天背景執行，不是 push 當下） |
-| `sixjars-run@<project>.iam.gserviceaccount.com` | Cloud Run 執行身分；只能讀 `sixjars-db`、`sixjars-google-client-secret` |
+| `sixjars-run@<project>.iam.gserviceaccount.com` | Cloud Run 執行身分；只能讀 `sixjars-db`、`sixjars-google-client-secret`，以及用下面的 KMS key 加解密 |
+| Cloud KMS key ring `asia-east1/sixjars`、key `dataprotection` | 包住 DataProtection 金鑰（第 12 節）。software key、不自動輪替；只有 `sixjars-run` 有 `roles/cloudkms.cryptoKeyEncrypterDecrypter`。**key ring 與 key 建立後不能刪除**（只能停用或銷毀 key version），名稱也因此寫死在腳本與 `deploy.yml` |
 | `sixjars-deploy@<project>.iam.gserviceaccount.com` | GitHub Actions 的部署身分：`roles/run.admin`（專案）、`roles/artifactregistry.writer`（`sixjars` repo）、對 `sixjars-run` 的 `roles/iam.serviceAccountUser` |
 | Workload Identity pool `github`、provider `github-actions` | 只接受 `AdamChang/SixJars-AccountingBook` 的 `production` environment、`refs/tags/v*` 發出的 token |
 
-腳本最後印出第 7.2 節要填的值。已裝 `gh` CLI 並 `gh auth login` 時，可以加上 `-SetGitHubVariables -GoogleClientId <client-id>.apps.googleusercontent.com`，由腳本一併設定 variables 與 environment；`MEDIATR_LICENSE_KEY` 仍要自己設定。
+腳本最後印出第 7.2 節要填的值。KMS key 的資源名稱不必設定：`deploy.yml` 由 `GCP_PROJECT_ID` 組出 `DataProtection__KmsKeyName`。
+
+**必須先跑過這支腳本、再部署含 KMS 的版本**：app 啟動時會用 KMS 加解密一次，key 不存在或 `sixjars-run` 沒有權限，新 revision 會起不來（流量留在舊版，workflow 失敗），log 會寫 `無法以 Cloud KMS key ... 加解密 DataProtection 金鑰`。
+
+KMS 費用（2026-12 查詢時的 GCP 價目，請以官網為準）：每個 active key version 每月約 US$0.06，加解密每 1 萬次約 US$0.03。這個 app 只在冷啟動（兩次自檢、一次載入金鑰）與每 90 天產生新金鑰時呼叫 KMS，一個月通常不到 US$0.1。不開自動輪替是因為 DataProtection 本身每 90 天就換一把新金鑰，KMS 每多一個 key version 就多一份月費，輪替 KMS key 對這裡的威脅模型幫助不大。已裝 `gh` CLI 並 `gh auth login` 時，可以加上 `-SetGitHubVariables -GoogleClientId <client-id>.apps.googleusercontent.com`，由腳本一併設定 variables 與 environment；`MEDIATR_LICENSE_KEY` 仍要自己設定。
 
 ### 7.2 GitHub 設定
 
@@ -495,6 +501,68 @@ gcloud run services update-traffic sixjars --region asia-east1 --to-revisions <�
 ```
 
 切回後，最新的 revision 不會自動拿回流量；修正後打新的 tag，`gcloud run deploy` 會把流量切到新 revision。Artifact Registry 只保留最近 3 個版本，太舊的 revision 會因為 image 已被刪除而無法再啟動。
+
+切回 KMS 之前的版本時要注意：舊版不認得 KMS 加密的金鑰，讀不到就會自己產生一把**明文**新金鑰、所有人被登出。回滾後若再升回來，要重做 7.6 的第 4–6 步清掉明文金鑰。
+
+### 7.6 DataProtection 金鑰改用 Cloud KMS 加密（既有部署升級）
+
+全新安裝照 7.1 跑腳本即可，不需要這一節。已經在線上、DB 裡有明文金鑰的部署，依下列順序**做一次**。
+
+背景：DataProtection 金鑰同時加密登入 cookie 與 MCP 的 authorization code／access token。以前它以明文存在 `DataProtectionKeys` 表，讀得到這張表的人（DB 備份、Neon branch、任何 DB 帳號）就能偽造任何人的登入。改用 KMS 後，表裡只剩密文，解開要有 `sixjars-run` 的 KMS 權限。但**部署本身只會加密之後產生的新金鑰**，舊的明文金鑰仍會繼續使用到過期（最長 90 天），所以要手動清掉它們。
+
+1. **啟用 KMS 並授權**（在 repo 根目錄；可重複執行，已有的資源會略過）：
+
+   ```powershell
+   gcloud auth login
+   ./scripts/setup-gcp.ps1 -ProjectId <gcp-project-id>
+   ```
+
+   確認 key 與授權：
+
+   ```powershell
+   gcloud kms keys describe dataprotection --keyring sixjars --location asia-east1
+   gcloud kms keys get-iam-policy dataprotection --keyring sixjars --location asia-east1
+   ```
+
+   預期：key 的 `purpose: ENCRYPT_DECRYPT`、`primary.state: ENABLED`；IAM policy 有 `serviceAccount:sixjars-run@<project>.iam.gserviceaccount.com` 的 `roles/cloudkms.cryptoKeyEncrypterDecrypter`。
+
+2. **發版**：照 7.3 把含 KMS 的版本 merge 到 master、打 tag。workflow 成功代表新 revision 的 KMS 自檢通過（`sixjars-run` 能用這把 key 加解密）。
+
+3. **確認新 revision 在用 KMS**：
+
+   ```powershell
+   gcloud run services describe sixjars --region asia-east1 --format="yaml(spec.template.spec.containers[0].env)" | Select-String KmsKeyName
+   ```
+
+4. **刪除明文金鑰**：在 Neon SQL Editor（預設以擁有者角色執行）或以 `sixjars_app` 連線的 `psql` 中，先看有哪些：
+
+   ```sql
+   SELECT "Id", "FriendlyName", "Xml" LIKE '%encryptedSecret%' AS encrypted FROM "DataProtectionKeys" ORDER BY "Id";
+   ```
+
+   此時應該全部都是 `encrypted = false`（新版還沒有產生新金鑰）。刪掉它們：
+
+   ```sql
+   DELETE FROM "DataProtectionKeys" WHERE "Xml" NOT LIKE '%encryptedSecret%';
+   ```
+
+5. **重啟 instance**：正在跑的 instance 還把舊金鑰留在記憶體裡（每 24 小時才重新讀 DB），會繼續用它簽 cookie。以不改設定的方式產生一個新 revision，讓所有 instance 換新：
+
+   ```powershell
+   gcloud run services update sixjars --region asia-east1 --update-env-vars "DATAPROTECTION_ROTATED=$(Get-Date -Format yyyyMMddHHmm)"
+   ```
+
+   新 instance 啟動時發現表是空的，會產生一把由 KMS 包住的新金鑰。這個環境變數 app 不會讀，只是用來觸發新 revision；下次 `gcloud run deploy` 以 `--set-env-vars` 整組覆寫時會自動消失。
+
+6. **驗證**：用瀏覽器開網站，會被要求重新登入（舊 cookie 都失效了，屬預期），登入後再執行第 4 步的 `SELECT`，預期只有一筆、`encrypted = true`，`Xml` 裡有 `<kmsKeyName>projects/.../cryptoKeys/dataprotection</kmsKeyName>`，看不到 `<masterKey>`。
+
+影響：
+
+- 所有人需要重新登入一次。
+- Claude 的 MCP 連線**不需要**重新連：access token 會失效，但 refresh token 只存 hash、不受影響，Claude 會自動換新的 access token（第 12 節）。若 Claude 顯示連線錯誤，到 connector 設定按一次重新連線即可。
+- 之後 DataProtection 每 90 天自動換的新金鑰都會由 KMS 包住，不需要再做這一節。
+
+**不要做的事**：不要停用或銷毀 `dataprotection` 的 key version——DB 裡的金鑰全部會解不開，效果等同清空 `DataProtectionKeys` 表（所有人登出、MCP access token 失效），而且 app 會因為啟動自檢失敗而起不來，直到 key 恢復。銷毀有排程期（預設 30 天），在期限內可以在 console 取消。
 
 ---
 
@@ -641,11 +709,13 @@ dotnet run --project src/SixJars.Cli -- restore-backup --file <備份檔路徑>.
 
 ## 12. 安全注意事項
 
-- **不要啟用 Neon Data API**。DataProtection 金鑰（用來加密登入 cookie）以明文存在 `DataProtectionKeys` 表；任何能讀這張表的人都能偽造登入 cookie（段 E 安全審查 Medium）。同樣的理由，備份檔、Neon 連線字串與 DB 帳密都要妥善保管。
+- **DataProtection 金鑰以 Cloud KMS 包住再存進 DB**（2026-12-12 安全檢查 M2，第 7.6 節）：`DataProtectionKeys` 表裡只有密文，只讀得到這張表（備份、Neon branch、Neon Data API、接給 Claude 的 Neon 連線）偽造不了登入 cookie 或 MCP token，還需要 `sixjars-run` 的 KMS 權限。這只防「讀」：能**寫**這張表的人可以塞入自己產生的明文金鑰（DataProtection 會接受），所以 DB 的寫入權限仍要只給 app 與 migrator。Neon Data API 仍然不需要、也不要啟用。
+  - 本機與測試（Development）沒有設定 `DataProtection__KmsKeyName` 時不加密，log 會有 `No XML encryptor configured` 的警告，屬預期。其他環境沒設定時 app 啟動失敗。
+  - 把正式 DB 複製到本機（Neon branch、還原備份）時，本機讀不到 KMS 加密的金鑰，會自己產生一把新的；正式環境的 cookie 在本機本來就不該能用。
 - **DataProtection 金鑰存在 DB**（spec §8.4）：Cloud Run 更換 instance 時，使用者不會被登出。不要刪除 `DataProtectionKeys` 表的資料，否則所有人都會被登出。MCP 的 authorization code 與 access token 也用同一組金鑰加密（ADR 0013）：清空這張表時，Claude 的 access token 一併失效；refresh token 只存 hash，不受影響，Claude 會自動換新的 access token。
 - **登入 cookie 無法從伺服器端撤銷**：cookie 有效 14 天，且會隨使用自動延長（sliding）。被偷的 cookie 只要對方仍是成員就有效。
   - 把成員從帳本移除後，該帳號立刻拿不到帳本資料：每個請求都會查成員表。
-  - 懷疑 cookie 外洩時，最徹底的做法是清空 `DataProtectionKeys` 表，讓所有 cookie 失效（所有人都要重新登入）。
+  - 懷疑 cookie 外洩時，最徹底的做法是清空 `DataProtectionKeys` 表，讓所有 cookie 失效（所有人都要重新登入）。清空後要照 7.6 第 5 步產生新 revision，否則 instance 記憶體裡的舊金鑰最長還會用 24 小時。
 - **安全回應標頭**（2026-12-12 安全檢查 M1，`Api/Infrastructure/SecurityHeaders.cs`）：每個回應都帶 `Content-Security-Policy`、`X-Frame-Options: DENY`（與 CSP 的 `frame-ancestors 'none'` 一起防止被別的網站用 iframe 嵌入騙點擊）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`、`Cross-Origin-Opener-Policy: same-origin`；正式環境另有 HSTS（一年）。MCP 同意頁維持自己更嚴格的 CSP。
   - CSP 的 `script-src 'self'` 不允許任何 inline script。Angular 的 critical CSS inlining 會插入一段 inline script，所以 `web/angular.json` 的 production 設定關掉了 `inlineCritical`；**不要把它改回來**，否則 CSP 會擋掉那段 script、整個 app 沒有樣式。
   - 前端要新增外部資源（新的字型來源、圖片 CDN、第三方 API）時，要同時改 `SecurityHeaders.ContentSecurityPolicy`，否則瀏覽器會擋下，DevTools console 會出現 `Refused to ... because it violates the following Content Security Policy directive`。

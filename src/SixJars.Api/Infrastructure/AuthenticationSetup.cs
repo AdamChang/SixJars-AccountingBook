@@ -51,10 +51,36 @@ internal static class AuthenticationSetup
 
         // cookie 加密金鑰存在 DB：Cloud Run 換 instance 時使用者不會被登出（ADR 0005）。
         // 固定 application name，金鑰才不會因為部署路徑不同而被隔離。
-        services.AddDataProtection()
+        var dataProtection = services.AddDataProtection()
             .SetApplicationName("SixJars")
             .PersistKeysToDbContext<SixJarsDbContext>();
+        ConfigureKeyEncryption(dataProtection, configuration, environment);
         return services;
+    }
+
+    /// <summary>
+    /// 金鑰以 Cloud KMS 加密後才寫進 DB（2026-12-12 安全檢查 M2），key 讀自 <c>DataProtection:KmsKeyName</c>
+    /// （環境變數 <c>DataProtection__KmsKeyName</c>，格式 <c>projects/…/locations/…/keyRings/…/cryptoKeys/…</c>）。
+    /// 與 Google 設定同一套規則：Development（含測試）沒設定就不加密；其他環境沒設定就啟動失敗，不讓金鑰以明文寫進正式 DB。
+    /// </summary>
+    private static void ConfigureKeyEncryption(
+        IDataProtectionBuilder dataProtection, IConfiguration configuration, IHostEnvironment environment)
+    {
+        var kmsKeyName = configuration["DataProtection:KmsKeyName"];
+        if (string.IsNullOrWhiteSpace(kmsKeyName))
+        {
+            if (!environment.IsDevelopment())
+            {
+                throw new InvalidOperationException(
+                    "未設定 DataProtection 金鑰的 KMS key：請設定環境變數 DataProtection__KmsKeyName（見 docs/deploy.md §7.1）。");
+            }
+
+            return;
+        }
+
+        dataProtection.Services.AddSingleton<IKmsCipher>(_ => new GoogleKmsCipher(kmsKeyName));
+        dataProtection.Services.AddHostedService<KmsStartupCheck>();
+        dataProtection.ProtectKeysWithKms();
     }
 
     private static void ConfigureCookie(CookieAuthenticationOptions o)

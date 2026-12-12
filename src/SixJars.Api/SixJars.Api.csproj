@@ -3,6 +3,7 @@
     <UserSecretsId>2d48b366-20cf-4d93-b512-910f8e32c2f1</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Google.Cloud.Kms.V1" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
   </ItemGroup>

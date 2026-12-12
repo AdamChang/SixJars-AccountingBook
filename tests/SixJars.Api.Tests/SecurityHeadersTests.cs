@@ -1,6 +1,8 @@
 using System.Net;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using SixJars.Api.Infrastructure;
 using SixJars.Tests.Shared;
 using Xunit;
 
@@ -71,19 +73,21 @@ public class SecurityHeadersTests(PostgresFixture postgres)
     }
 
     /// <summary>
-    /// 正式環境要送 HSTS（一年）。HSTS middleware 會略過 localhost，所以用別的 host。
+    /// 正式環境要送 HSTS（一年）。HSTS middleware 會略過 localhost，所以用別的 host；KMS 換成假的，不連 Google。
     /// </summary>
     [Fact]
     public async Task Production_sends_hsts_for_one_year()
     {
         await using var factory = new ApiFactory(
             await postgres.CreateConnectionStringAsync(Ct),
+            testServices: services => services.AddSingleton<IKmsCipher>(new FakeKmsCipher()),
             useTestAuthentication: false,
             settings: new Dictionary<string, string>
             {
                 ["environment"] = "Production",
                 ["Authentication:Google:ClientId"] = "dummy-client-id",
                 ["Authentication:Google:ClientSecret"] = "dummy-client-secret",
+                ["DataProtection:KmsKeyName"] = FakeKmsCipher.KeyName,
             });
 
         var response = await factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://sixjars.test") })
