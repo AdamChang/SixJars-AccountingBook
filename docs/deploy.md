@@ -147,6 +147,7 @@ curl.exe -I http://localhost:8080/index.html
 - 雜湊檔（`main-*.js`、`styles-*.css`，以及 lazy chunk `chunk-*.js`）：`Cache-Control: public, max-age=31536000, immutable`。
 - `index.html`、`ngsw.json`（其他非雜湊檔如 `ngsw-worker.js` 同理）：`Cache-Control: no-cache`。
 - 打錯的 API 路徑（例如 `/api/nope`）維持 404，不會回 `index.html`。
+- 安全標頭（第 12 節）：每個回應都有 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy`、`Cross-Origin-Opener-Policy`。這個容器是 Development，**沒有** `Strict-Transport-Security`，正式環境才有。
 - 壓縮：ASP.NET Core 的 static files 本身不會壓縮，本機容器預期沒有 `Content-Encoding`。部署到 Cloud Run 後用同一條指令對 `<url>/<main-hash>.js` 再檢查一次；若 Cloud Run 也沒有補上壓縮，首次載入約 590 kB 原始大小（之後由 service worker 快取提供）。請把實測結果記在這裡；目前不實作壓縮。
 
 ### 2.5 `/health`
@@ -395,7 +396,7 @@ Remove-Item secret.txt
 3. 以 Workload Identity Federation 登入 GCP（GitHub 不存 service account key）。
 4. 在 runner 上 build image，檢查有 `Asia/Taipei` 時區檔、沒有舊 Excel，推到 Artifact Registry（版本 tag 與 commit SHA 各一個 tag）。
 5. `gcloud run deploy`：runtime SA `sixjars-run`，startup probe 為 `/health/ready`。
-6. smoke test：`/health` 與 `/health/ready` 都要回 200。
+6. smoke test：`/health` 與 `/health/ready` 都要回 200，首頁要帶 HSTS、CSP 等安全標頭。
 
 ### 7.1 一次性 GCP 設定
 
@@ -471,7 +472,7 @@ curl.exe -i "$url/health"
 curl.exe -i "$url/health/ready"
 ```
 
-預期都是 `200 OK`。`/health` 是 503 代表連不上資料庫：檢查連線字串（直連 host、app 角色的帳密、`SSL Mode=Require`）與 `sixjars-run` 的 secret 權限。`/health/ready` 是 503 而 `/health` 是 200，代表還有 migration 沒套用。revision 起不來時，用 `gcloud run services logs read sixjars --region asia-east1` 查看；缺少 Google 設定時，啟動訊息會指出缺少哪個環境變數。
+預期都是 `200 OK`。安全標頭可以用 `curl.exe -sI "$url/"` 檢查（smoke test 也會檢查），應該看到 `strict-transport-security: max-age=31536000` 與第 12 節列的其他標頭；也可以貼到 securityheaders.com 看評分。`/health` 是 503 代表連不上資料庫：檢查連線字串（直連 host、app 角色的帳密、`SSL Mode=Require`）與 `sixjars-run` 的 secret 權限。`/health/ready` 是 503 而 `/health` 是 200，代表還有 migration 沒套用。revision 起不來時，用 `gcloud run services logs read sixjars --region asia-east1` 查看；缺少 Google 設定時，啟動訊息會指出缺少哪個環境變數。
 
 接著回到第 5 節，把 `$url/auth/callback` 加進 OAuth client 的 redirect URI，再以瀏覽器開啟 `$url/auth/login` 驗證登入（真實的 Google 登入只能手動驗證）。
 
@@ -645,6 +646,10 @@ dotnet run --project src/SixJars.Cli -- restore-backup --file <備份檔路徑>.
 - **登入 cookie 無法從伺服器端撤銷**：cookie 有效 14 天，且會隨使用自動延長（sliding）。被偷的 cookie 只要對方仍是成員就有效。
   - 把成員從帳本移除後，該帳號立刻拿不到帳本資料：每個請求都會查成員表。
   - 懷疑 cookie 外洩時，最徹底的做法是清空 `DataProtectionKeys` 表，讓所有 cookie 失效（所有人都要重新登入）。
+- **安全回應標頭**（2026-12-12 安全檢查 M1，`Api/Infrastructure/SecurityHeaders.cs`）：每個回應都帶 `Content-Security-Policy`、`X-Frame-Options: DENY`（與 CSP 的 `frame-ancestors 'none'` 一起防止被別的網站用 iframe 嵌入騙點擊）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`、`Cross-Origin-Opener-Policy: same-origin`；正式環境另有 HSTS（一年）。MCP 同意頁維持自己更嚴格的 CSP。
+  - CSP 的 `script-src 'self'` 不允許任何 inline script。Angular 的 critical CSS inlining 會插入一段 inline script，所以 `web/angular.json` 的 production 設定關掉了 `inlineCritical`；**不要把它改回來**，否則 CSP 會擋掉那段 script、整個 app 沒有樣式。
+  - 前端要新增外部資源（新的字型來源、圖片 CDN、第三方 API）時，要同時改 `SecurityHeaders.ContentSecurityPolicy`，否則瀏覽器會擋下，DevTools console 會出現 `Refused to ... because it violates the following Content Security Policy directive`。
+  - HSTS 讓瀏覽器記住「這個網址只走 https」一年；Cloud Run 本來就只有 https，沒有副作用。
 - **角色分離**：Cloud Run 只拿到 `sixjars_app`（DML）的連線字串；`sixjars_migrator`（DDL）只在本機執行 bundle 時使用，不放進 Secret Manager 或 GitHub。
 - **部署身分**：GitHub Actions 以 WIF 取得短期憑證，不存 service account key；WIF 只信任本 repo `production` environment 的 `v*` tag。`sixjars-deploy` 不能讀任何 secret；app 以 `sixjars-run` 執行，只能讀兩個 secret。
 - **MediatR license key 以明碼出現**在 Cloud Run revision 的設定裡（專案內有 Viewer 權限的人都看得到）；它不是存取憑證，外洩只有授權問題（ADR 0012）。

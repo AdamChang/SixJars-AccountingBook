@@ -143,3 +143,8 @@ jobs:
             done
             if [ $ok -ne 1 ]; then echo "::error::$URL$path 沒有回 200"; exit 1; fi
           done
+          # 安全標頭（docs/deploy.md §12）：HSTS 只在正式環境送，順便確認 ASPNETCORE_ENVIRONMENT 是 Production。
+          headers=$(curl -sI --max-time 30 "$URL/")
+          for name in strict-transport-security content-security-policy x-content-type-options x-frame-options; do
+            if ! grep -qi "^$name:" <<< "$headers"; then echo "::error::$URL/ 缺少 $name 標頭"; exit 1; fi
+          done
