@@ -4,6 +4,8 @@
     <PackageReference Include="MediatR" />
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+    <!-- 只為覆寫有弱點的傳遞版本，原因與移除條件見 Directory.Packages.props。 -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
   <ItemGroup>
     <!-- CLI 專用的 request（ICliOnlyRequest）是 internal，只有 CLI 與測試看得到；不可加入 SixJars.Api（BookScopeConventionTests 把關）。 -->
