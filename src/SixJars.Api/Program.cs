@@ -28,10 +28,13 @@ builder.Services.AddAntiforgery(AntiforgeryFilter.ConfigureOptions);
 builder.Services.Configure<ForwardedHeadersOptions>(ForwardedHeadersSetup.Configure);
 // 遠端 MCP（唯讀）與保護它的內建 OAuth 授權伺服器（ADR 0013）。
 builder.Services.AddSixJarsMcp();
+builder.Services.AddSixJarsSecurityHeaders();
 
 var app = builder.Build();
 // 必須在 authentication 之前：OIDC 的 redirect_uri 與 Secure cookie 都依賴 Request.IsHttps。
 app.UseForwardedHeaders();
+// 接在 forwarded headers 之後（HSTS 要知道是不是 https）、例外處理之前（錯誤回應也要帶標頭）。
+app.UseSixJarsSecurityHeaders();
 app.UseExceptionHandler();
 app.UseSpaHosting();
 app.UseAuthentication();
