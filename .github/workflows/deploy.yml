@@ -98,6 +98,11 @@ jobs:
       - name: image 內有 Asia/Taipei 時區檔
         run: docker run --rm --entrypoint ls "$IMAGE:$GITHUB_SHA" -l /usr/share/zoneinfo/Asia/Taipei
 
+      # base image 是浮動 tag（aspnet:10.0），每次建置拉最新 patch；印出來，對照 .NET 安全公告時才知道線上是哪一版
+      # （例如 GHSA-jhxf-6qff-p2jg 要 10.0.16 以上）。
+      - name: image 內的 .NET runtime 版本
+        run: docker run --rm --entrypoint dotnet "$IMAGE:$GITHUB_SHA" --list-runtimes
+
       # reference/（舊 Excel，個資）絕不可進 image（docs/deploy.md §2.3）。
       # 以 root 執行：image 預設的 app 使用者讀不到部分目錄，find 會回 exit 1（bash -e 下整步失敗），也可能漏看檔案。
       - name: image 內沒有個資
