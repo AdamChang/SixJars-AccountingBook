@@ -3,8 +3,8 @@
     SixJars 部署的一次性 GCP 設定（ADR 0012、docs/deploy.md §7.1）。
 
 .DESCRIPTION
-    建立 Artifact Registry、runtime／deployer 兩個 service account、IAM 授權與 GitHub Actions 用的
-    Workload Identity Federation，最後印出要填進 GitHub repository variables 的值。
+    建立 Artifact Registry、runtime／deployer 兩個 service account、包住 DataProtection 金鑰的 Cloud KMS key、
+    IAM 授權與 GitHub Actions 用的 Workload Identity Federation，最後印出要填進 GitHub repository variables 的值。
 
     前提：已完成 docs/deploy.md 第 1–6 節（GCP 專案與 billing、Neon、migration、OAuth client，
     以及 Secret Manager 裡的 sixjars-db 與 sixjars-google-client-secret）。
@@ -52,6 +52,9 @@ $DeployerSaName = 'sixjars-deploy'
 $PoolId = 'github'
 $ProviderId = 'github-actions'
 $Secrets = @('sixjars-db', 'sixjars-google-client-secret')
+# 名稱與 deploy.yml 的 DataProtection__KmsKeyName 一致，改這裡也要改那裡。
+$KmsKeyRing = 'sixjars'
+$KmsKey = 'dataprotection'
 
 function Step([string] $Message) { Write-Host "`n==> $Message" -ForegroundColor Cyan }
 
@@ -86,7 +89,8 @@ $DeployerSa = "$DeployerSaName@$ProjectId.iam.gserviceaccount.com"
 Step '啟用 API'
 Invoke-Gcloud services enable `
     run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com `
-    iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com
+    iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com `
+    cloudkms.googleapis.com
 
 Step '確認 Secret Manager 已有兩個 secret'
 foreach ($secret in $Secrets) {
@@ -129,6 +133,20 @@ foreach ($secret in $Secrets) {
     Invoke-Gcloud secrets add-iam-policy-binding $secret `
         --member "serviceAccount:$RuntimeSa" --role roles/secretmanager.secretAccessor --condition None --quiet | Out-Null
 }
+
+Step "Cloud KMS：$Region/$KmsKeyRing/$KmsKey（包住 DataProtection 金鑰），只有 runtime SA 能加解密"
+if (-not (Test-Gcloud kms keyrings describe $KmsKeyRing --location $Region)) {
+    Invoke-Gcloud kms keyrings create $KmsKeyRing --location $Region
+}
+# 不設自動輪替：DataProtection 自己每 90 天換一次金鑰（新金鑰各自由 KMS 包住），KMS 每多一個 key version 就多一份月費。
+# key ring 與 key 建立後無法刪除（只能停用或銷毀 key version）；銷毀 key version 等於所有人登出、MCP access token 失效。
+if (-not (Test-Gcloud kms keys describe $KmsKey --keyring $KmsKeyRing --location $Region)) {
+    Invoke-Gcloud kms keys create $KmsKey --keyring $KmsKeyRing --location $Region `
+        --purpose encryption --protection-level software
+}
+Invoke-Gcloud kms keys add-iam-policy-binding $KmsKey --keyring $KmsKeyRing --location $Region `
+    --member "serviceAccount:$RuntimeSa" --role roles/cloudkms.cryptoKeyEncrypterDecrypter --quiet | Out-Null
+$KmsKeyName = "projects/$ProjectId/locations/$Region/keyRings/$KmsKeyRing/cryptoKeys/$KmsKey"
 
 if ($RemoveComputeSecretAccess) {
     Step '移除 Compute Engine default service account 的 secret 讀取權'
@@ -215,6 +233,9 @@ GitHub repository secret（Settings → Secrets and variables → Actions → Se
   或執行：gh secret set MEDIATR_LICENSE_KEY --repo $GitHubRepo   （會提示你貼上，值不會留在命令列歷史）
 
 GitHub environment：production，Deployment branches and tags 只允許 tag 規則 v*。
+
+DataProtection 的 KMS key（deploy.yml 會自動帶入 DataProtection__KmsKeyName，不必另外設定）：
+  $KmsKeyName
 
 Cloud Run 網址在第一次部署後確定；把 https://<網址>/auth/callback 加進 OAuth client 的 redirect URI。
 "@

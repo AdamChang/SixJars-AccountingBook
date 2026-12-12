@@ -49,8 +49,10 @@ jobs:
       REGION: asia-east1
       SERVICE: sixjars
       IMAGE: asia-east1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/sixjars/sixjars-api
-      # app 執行身分：只能讀 sixjars-db 與 sixjars-google-client-secret 兩個 secret
+      # app 執行身分：只能讀 sixjars-db 與 sixjars-google-client-secret 兩個 secret，並以下面的 KMS key 加解密
       RUNTIME_SA: sixjars-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+      # 包住 DataProtection 金鑰的 KMS key（scripts/setup-gcp.ps1 建立）；只是資源名稱，不是機密
+      KMS_KEY: projects/${{ vars.GCP_PROJECT_ID }}/locations/asia-east1/keyRings/sixjars/cryptoKeys/dataprotection
     steps:
       - name: 檢查 repository variables
         env:
@@ -106,6 +108,7 @@ jobs:
       - run: docker push --all-tags "$IMAGE"
 
       # startup probe 用 /health/ready：資料庫還有未套用的 migration 時，新 revision 起不來、不會拿到流量。
+      # KMS key 不存在或 runtime SA 沒有權限時，app 啟動自檢失敗，新 revision 一樣起不來（docs/deploy.md §7.6）。
       # 最長等 10 + 12×10 秒，涵蓋 Neon 從暫停中喚醒的時間。
       # MediatR license 不是存取憑證，以一般環境變數提供（不另外占用 Secret Manager 的 secret version，ADR 0012）。
       # --set-env-vars 用 ^##^ 當分隔符，值裡出現逗號也不會被切開。
@@ -123,7 +126,7 @@ jobs:
             --min-instances 0 \
             --max-instances 2 \
             --memory 512Mi \
-            --set-env-vars "^##^ASPNETCORE_ENVIRONMENT=Production##Authentication__Google__ClientId=$GOOGLE_CLIENT_ID##MediatR__LicenseKey=$MEDIATR_LICENSE_KEY" \
+            --set-env-vars "^##^ASPNETCORE_ENVIRONMENT=Production##Authentication__Google__ClientId=$GOOGLE_CLIENT_ID##MediatR__LicenseKey=$MEDIATR_LICENSE_KEY##DataProtection__KmsKeyName=$KMS_KEY" \
             --set-secrets "ConnectionStrings__SixJars=sixjars-db:latest,Authentication__Google__ClientSecret=sixjars-google-client-secret:latest" \
             --startup-probe "httpGet.path=/health/ready,httpGet.port=8080,initialDelaySeconds=10,periodSeconds=10,timeoutSeconds=8,failureThreshold=12" \
             --quiet
