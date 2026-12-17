@@ -16,11 +16,11 @@ internal static class ExportsEndpoints
             return Results.File(BackupJson.SerializeToUtf8Bytes(backup), "application/json", BackupJson.FileName(backup.ExportedAt));
         });
 
-        // 交易明細（spec §8.3）：?from=&to= 為交易日期範圍（含兩端），皆可省略。
-        book.MapGet("/export/transactions.csv", (Guid bookId, DateOnly? from, DateOnly? to, ISender sender, CancellationToken ct) =>
-            ExportTransactionsAsync(sender, new ExportTransactions(bookId, from, to, TransactionExportFormat.Csv), ct));
-        book.MapGet("/export/transactions.xlsx", (Guid bookId, DateOnly? from, DateOnly? to, ISender sender, CancellationToken ct) =>
-            ExportTransactionsAsync(sender, new ExportTransactions(bookId, from, to, TransactionExportFormat.Xlsx), ct));
+        // 交易明細（spec §8.3）：?fromMonth=&toMonth= 為歸屬月份範圍（yyyymm，含兩端），皆可省略。
+        book.MapGet("/export/transactions.csv", (Guid bookId, int? fromMonth, int? toMonth, ISender sender, CancellationToken ct) =>
+            ExportTransactionsAsync(sender, new ExportTransactions(bookId, fromMonth, toMonth, TransactionExportFormat.Csv), ct));
+        book.MapGet("/export/transactions.xlsx", (Guid bookId, int? fromMonth, int? toMonth, ISender sender, CancellationToken ct) =>
+            ExportTransactionsAsync(sender, new ExportTransactions(bookId, fromMonth, toMonth, TransactionExportFormat.Xlsx), ct));
         return book;
     }
 

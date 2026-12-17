@@ -795,7 +795,7 @@ https://<cloud-run-host>/api/books/<BookId>/export/backup.json
 
 會下載 `sixjars-backup-<yyyyMMdd>.json`，內容是這一本帳，包含已刪除的資料、成員與稽核記錄，**不含**建立者名單與 MCP 授權。
 
-交易明細（給 Excel 看，**不能還原**）：`/api/books/<BookId>/export/transactions.xlsx` 或 `transactions.csv`，可加上 `?from=2026-01-01&to=2026-12-31`。
+交易明細（給 Excel 看，**不能還原**）：`/api/books/<BookId>/export/transactions.xlsx` 或 `transactions.csv`，可加上 `?fromMonth=202601&toMonth=202612`（歸屬月份範圍，含兩端，可只給一端）。設定頁的「鎖帳日與資料」分頁也能直接選範圍下載。
 
 還原時會經 Domain 重新驗證，損毀的備份整個不寫入。只能還原到「沒有這本帳」的資料庫；如果是空的資料庫，先完成第 4 節與第 3.3 節。
 

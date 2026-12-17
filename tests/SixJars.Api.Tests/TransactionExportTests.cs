@@ -57,22 +57,55 @@ public class TransactionExportTests(PostgresFixture postgres)
         text.Should().Contain("\"午餐, \"\"大碗\"\"\n加蛋\"").And.NotContain("刪掉的");
     }
 
-    [Fact]
-    public async Task Csv_respects_date_range()
+    /// <summary>範圍比的是歸屬月份，不是交易日期：1/31 領、歸屬 2 月的薪水算在 2 月。</summary>
+    [Theory]
+    [InlineData("?fromMonth=202602&toMonth=202602", new[] { "2026-01-31", "2026-02-05" })]
+    [InlineData("?fromMonth=202601&toMonth=202601", new[] { "2026-01-05", "2026-01-10", "2026-01-20" })]
+    [InlineData("?fromMonth=202601&toMonth=202602", new[] { "2026-01-05", "2026-01-10", "2026-01-20", "2026-01-31", "2026-02-05" })]
+    [InlineData("?fromMonth=202602", new[] { "2026-01-31", "2026-02-05" })]
+    [InlineData("?toMonth=202601", new[] { "2026-01-05", "2026-01-10", "2026-01-20" })]
+    [InlineData("?fromMonth=202603", new string[0])]
+    public async Task Csv_filters_by_budget_month_inclusive(string query, string[] expectedDates)
     {
         await using var factory = await CreateFactoryAsync();
         var (book, client) = await SeedLedgerAsync(factory);
+        await AuditTrailTests.CreateTransactionAsync(client, book, new
+        {
+            kind = "Income", date = "2026-01-31", budgetMonth = 202602, amount = 60000m,
+            accountId = book.FindAccount("國泰世華銀行")!.Id.Value, categoryId = book.FindCategory("工作薪資")!.Id.Value,
+        });
 
-        var text = await client.GetStringAsync($"/api/books/{book.Id.Value}/export/transactions.csv?from=2026-01-10&to=2026-01-20", Ct);
+        var text = await client.GetStringAsync($"/api/books/{book.Id.Value}/export/transactions.csv{query}", Ct);
 
-        // 兩端都含；1/15 那筆雖在範圍內，但已刪除。
-        ParseCsv(text.TrimStart('﻿')).Skip(1).Select(row => row[0]).Should().Equal("2026-01-10", "2026-01-20");
+        var rows = ParseCsv(text.TrimStart('\uFEFF'));
+        rows[0].Should().Equal(Header);
+        rows.Skip(1).Select(row => row[0]).Should().Equal(expectedDates);
+    }
+
+    /// <summary>有選範圍時檔名帶範圍、不帶匯出日；都沒選時維持匯出日（見 Csv_has_bom…）。</summary>
+    [Theory]
+    [InlineData("transactions.csv?fromMonth=202601&toMonth=202603", "sixjars-transactions-202601-202603.csv")]
+    [InlineData("transactions.csv?fromMonth=202601&toMonth=202601", "sixjars-transactions-202601.csv")]
+    [InlineData("transactions.csv?fromMonth=202601", "sixjars-transactions-from-202601.csv")]
+    [InlineData("transactions.xlsx?toMonth=202603", "sixjars-transactions-to-202603.xlsx")]
+    public async Task File_name_describes_month_range(string query, string expected)
+    {
+        await using var factory = await CreateFactoryAsync();
+        var book = await factory.SeedBookAsync(Ct);
+        var client = await factory.CreateMemberClientAsync();
+
+        var response = await client.GetAsync($"/api/books/{book.Id.Value}/export/{query}", Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentDisposition!.FileName.Should().Be(expected);
     }
 
     [Theory]
-    [InlineData("transactions.csv?from=2026-02-01&to=2026-01-31")]
-    [InlineData("transactions.xlsx?from=not-a-date")]
-    public async Task Invalid_date_range_is_400(string query)
+    [InlineData("transactions.csv?fromMonth=202602&toMonth=202601")]
+    [InlineData("transactions.csv?fromMonth=202613")]
+    [InlineData("transactions.csv?toMonth=202600")]
+    [InlineData("transactions.xlsx?fromMonth=not-a-month")]
+    public async Task Invalid_month_range_is_400(string query)
     {
         await using var factory = await CreateFactoryAsync();
         var book = await factory.SeedBookAsync(Ct);
@@ -90,7 +123,7 @@ public class TransactionExportTests(PostgresFixture postgres)
         await using var factory = await CreateFactoryAsync();
         var (book, client) = await SeedLedgerAsync(factory);
 
-        var response = await client.GetAsync($"/api/books/{book.Id.Value}/export/transactions.xlsx?from=2026-01-20", Ct);
+        var response = await client.GetAsync($"/api/books/{book.Id.Value}/export/transactions.xlsx", Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -99,21 +132,21 @@ public class TransactionExportTests(PostgresFixture postgres)
         var sheet = workbook.Worksheet("交易");
         sheet.Row(1).Cells(1, Header.Length).Select(c => c.GetString()).Should().Equal(Header);
 
-        sheet.Cell("A2").DataType.Should().Be(XLDataType.DateTime);
-        sheet.Cell("A2").GetDateTime().Should().Be(new DateTime(2026, 1, 20));
-        sheet.Cell("B2").GetValue<int>().Should().Be(202601);
-        sheet.Cell("C2").GetString().Should().Be("支出");
-        sheet.Cell("I2").DataType.Should().Be(XLDataType.Number);
-        sheet.Cell("I2").GetValue<decimal>().Should().Be(-120.5m);
-        sheet.Cell("J2").IsEmpty().Should().BeTrue("不是貸款繳款就沒有本金");
-        sheet.Cell("L2").GetString().Should().Be("工作、旅遊");
-        sheet.Cell("M2").GetString().Should().Be(TrickyNote);
-        sheet.Cell("L3").IsEmpty().Should().BeTrue("沒有標籤就是空白儲存格");
+        sheet.Cell("A4").DataType.Should().Be(XLDataType.DateTime);
+        sheet.Cell("A4").GetDateTime().Should().Be(new DateTime(2026, 1, 20));
+        sheet.Cell("B4").GetValue<int>().Should().Be(202601);
+        sheet.Cell("C4").GetString().Should().Be("支出");
+        sheet.Cell("I4").DataType.Should().Be(XLDataType.Number);
+        sheet.Cell("I4").GetValue<decimal>().Should().Be(-120.5m);
+        sheet.Cell("J4").IsEmpty().Should().BeTrue("不是貸款繳款就沒有本金");
+        sheet.Cell("L4").GetString().Should().Be("工作、旅遊");
+        sheet.Cell("M4").GetString().Should().Be(TrickyNote);
+        sheet.Cell("L5").IsEmpty().Should().BeTrue("沒有標籤就是空白儲存格");
 
-        sheet.Cell("C3").GetString().Should().Be("貸款繳款");
-        sheet.Cell("J3").GetValue<decimal>().Should().Be(15000m);
-        sheet.Cell("K3").GetValue<decimal>().Should().Be(5000m);
-        sheet.LastRowUsed()!.RowNumber().Should().Be(3);
+        sheet.Cell("C5").GetString().Should().Be("貸款繳款");
+        sheet.Cell("J5").GetValue<decimal>().Should().Be(15000m);
+        sheet.Cell("K5").GetValue<decimal>().Should().Be(5000m);
+        sheet.LastRowUsed()!.RowNumber().Should().Be(5);
     }
 
     /// <summary>
