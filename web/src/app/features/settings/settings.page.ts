@@ -19,6 +19,7 @@ import { DeleteBookDialog, DeleteBookDialogData } from './delete-book-dialog';
 import { SettingDialog, SettingDialogData, SettingDialogResult } from './setting-dialog';
 import { ReorderRequest, SettingList } from './setting-list';
 import { SettingGroup, accountGroup, categoryGroups, fundGroup, reorderRequest, tagGroup } from './settings-rules';
+import { TransactionExport } from './transaction-export';
 
 // ?tab= 的值，依分頁順序（spec F5）；不認得的值用第一個分頁
 const TAB_KEYS = ['categories', 'accounts', 'funds', 'tags', 'data'];
@@ -31,7 +32,7 @@ const labelOf = (group: SettingGroup, id: string) => group.rows.find(row => row.
 @Component({
   selector: 'app-settings-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, MatTabsModule, MatButtonModule, MatFormFieldModule, MatInputModule, SettingList],
+  imports: [NgTemplateOutlet, MatTabsModule, MatButtonModule, MatFormFieldModule, MatInputModule, SettingList, TransactionExport],
   templateUrl: './settings.page.html',
   styleUrl: './settings.page.scss',
 })
@@ -65,9 +66,7 @@ export class SettingsPage {
     computation: ({ tab }) => Math.max(0, TAB_KEYS.indexOf(tab ?? '')),
   });
 
-  protected exportUrl(file: string): string {
-    return `/api/books/${this.book().id}/export/${file}`;
-  }
+  protected readonly backupUrl = computed(() => `/api/books/${this.book().id}/export/backup.json`);
 
   // 排序成功不顯示訊息；失敗時把畫面還原成送出前的順序
   protected onReorder(group: SettingGroup, request: ReorderRequest): void {

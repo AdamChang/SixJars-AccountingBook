@@ -8,7 +8,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { map } from 'rxjs';
 import { BookDto, RecurrenceFrequency, RecurringPlannedExpenseDto, RecurringPlannedExpenseInput } from '../../core/api/dto';
-import { categoryLabel, categoryOptions, keyToMonthInput, monthInputToKey } from './planned-expense-rules';
+import { keyToMonthInput, monthInputToKey } from '../../shared/dates';
+import { categoryLabel, categoryOptions } from './planned-expense-rules';
 
 // item 有值時是修改；budgetMonth 是頁面目前的月份，新增時當作預設的開始月份
 export interface RecurringDialogData { book: BookDto; budgetMonth: number; item?: RecurringPlannedExpenseDto }
