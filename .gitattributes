@@ -1,0 +1,2 @@
+# 在 Linux container 內執行的腳本一律 LF；Windows 的 autocrlf 會把它簽出成 CRLF，container 內就無法執行。
+*.sh text eol=lf
