@@ -18,8 +18,8 @@
 |---|---|---|
 | `GET /api/books/{bookId}/reports/monthly?budgetMonth=` | 月報：各區塊小計、未付預定小計、財務規劃三向金額，另附與 `/summary` 同一方法算出的月可用餘額供對照 | `Reports/GetMonthlyReport.cs` |
 | `GET /api/books/{bookId}/reports/yearly?year=` | 年報：1～12 月、年總計、占收入比、月平均；只列實際交易，不列未付預定 | `Reports/GetYearlyReport.cs` |
-| `GET /api/books/{bookId}/export/transactions.csv?from=&to=` | 交易明細 CSV（UTF-8 with BOM、CRLF） | `Exports/ExportTransactions.cs`、`Infrastructure/Exports/CsvTransactionWriter.cs` |
-| `GET /api/books/{bookId}/export/transactions.xlsx?from=&to=` | 交易明細 xlsx（工作表「交易」） | 同上、`XlsxTransactionWriter.cs` |
+| `GET /api/books/{bookId}/export/transactions.csv?fromMonth=&toMonth=` | 交易明細 CSV（UTF-8 with BOM、CRLF） | `Exports/ExportTransactions.cs`、`Infrastructure/Exports/CsvTransactionWriter.cs` |
+| `GET /api/books/{bookId}/export/transactions.xlsx?fromMonth=&toMonth=` | 交易明細 xlsx（工作表「交易」） | 同上、`XlsxTransactionWriter.cs` |
 | `GET /api/books/{bookId}/export/backup.json` | 完整備份；以 `BackupJson` 的設定序列化，不用 API 預設 JSON 設定 | `Endpoints/ExportsEndpoints.cs`、`Backup/ExportBackup.cs` |
 | CLI `restore-backup --file <json>` | 還原成一本帳；資料庫已有同 Id 的帳本時拒絕 | `SixJars.Cli/CliApp.cs` → `RestoreBackupCommand`；`Backup/RestoreBackup.cs` |
 
@@ -72,6 +72,7 @@ flowchart TD
 
 ### 匯出格式
 
+- 範圍以**歸屬月份**（yyyymm）篩選，不是交易日期；兩端都含、皆可省略，排序仍依交易日期。起始晚於結束或月份不合法回 400。檔名在有範圍時帶範圍（`202601-202603`、`202601`、`from-202601`、`to-202603`），沒有範圍時帶匯出日。證據：`ExportTransactions.cs`。
 - 欄位順序由 `TransactionExportRow.Headers` 定義，CSV 與 xlsx 共用；交易類型用 `TransactionKindNames` 的中文名稱；標籤依設定排序、以「、」串接。
 - 公式注入防護（`SpreadsheetText.IsFormulaLike`：以 `= + - @`、tab、CR 開頭）：CSV 在文字前加 `'` 再依 RFC 4180 加引號；xlsx 以 `SetValue` 寫成文字並設 quote prefix，不使用 `FormulaA1`。數字欄位一律寫成數字。證據：`ITransactionSheetWriter.cs`、`CsvTransactionWriter.Text`、`XlsxTransactionWriter.Text`。
 
