@@ -28,6 +28,7 @@ dotnet run --project src/SixJars.Cli -- import-legacy --file <前一年.xlsm> --
 - Acceptance 測試讀真實舊帳本 `reference/2026帳本v3.xlsm`（個資，已 gitignore；可用 `SIXJARS_LEGACY_WORKBOOK` 覆寫路徑）。檔案不存在時這些測試會 **skip 而非 fail**，回報結果時要說明。
 - 本機跑 API 與部署（Neon、Cloud Run、migration bundle、DDL/DML 角色分離）見 `docs/deploy.md`。App 啟動時**不會**自動 migrate。
 - 正式部署由 push `v*.*.*` tag 觸發 `.github/workflows/deploy.yml`（重跑 `ci.yml` → build／push image → `gcloud run deploy`，ADR 0012）；migration 仍由使用者在本機執行，`/health/ready`（有未套用的 migration 時回 503）是 Cloud Run 的 startup probe。一次性 GCP 設定在 `scripts/setup-gcp.ps1`。
+- 正式資料庫每週二、六由 Cloud Run Job 備份到 GCS，再複製到 OneDrive（ADR 0017、`docs/deploy.md` §11）。image 在 `infra/backup`，由 `scripts/setup-backup.ps1` 部署，不在 `deploy.yml` 裡；正式資料庫升 PostgreSQL 主版本前要先升它的 `pg_dump`。
 
 ## Architecture
 

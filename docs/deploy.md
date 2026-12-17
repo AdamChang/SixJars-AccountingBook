@@ -27,6 +27,13 @@
    - [補匯前一年的 Excel](#補匯前一年的-excel)
 10. [新增成員](#10-新增成員)
 11. [備份與還原](#11-備份與還原)
+   - [11.1 設定排程備份](#111-設定排程備份)
+   - [11.2 手動備份一次](#112-手動備份一次)
+   - [11.3 複製到 OneDrive](#113-複製到-onedrive)
+   - [11.4 還原演練](#114-還原演練上線當天一次之後每季一次)
+   - [11.5 收到備份失敗的通知時](#115-收到備份失敗的通知時)
+   - [11.6 災難復原](#116-災難復原搬到另一個-postgresql)
+   - [11.7 單一帳本的 JSON 備份](#117-單一帳本的-json-備份手動)
 12. [安全注意事項](#12-安全注意事項)
 13. [連接 Claude（遠端 MCP）](#13-連接-claude遠端-mcp)
    - [13.1 首次上線檢查清單（v1.1.0）](#131-首次上線檢查清單v110)
@@ -44,9 +51,9 @@
 |---|---|
 | .NET SDK 10.0.401 以上（`global.json`） | 產生 migration bundle、執行 CLI |
 | `dotnet-ef` 10.0.12 | `dotnet tool install --global dotnet-ef --version 10.0.12` |
-| Docker Desktop | 本機驗證 image（第 2 節） |
+| Docker Desktop | 本機驗證 image（第 2 節）、建置備份 image 與還原演練（第 11 節） |
 | Google Cloud SDK（`gcloud`） | Secret Manager、Cloud Run、第 7.1 節的一次性設定 |
-| PowerShell | 執行 `scripts/setup-gcp.ps1`（Windows PowerShell 5.1 或 PowerShell 7） |
+| PowerShell 7 | 執行 `scripts/` 裡的腳本 |
 | `gh` CLI（選用） | 由腳本設定 GitHub variables 與 environment |
 | `psql`，或 Neon console 的 SQL Editor | 建立資料庫角色 |
 
@@ -681,29 +688,121 @@ Remove-Item Env:ConnectionStrings__SixJars
 
 ## 11. 備份與還原
 
-**備份**（ADR 0004：備份由使用者手動執行）：登入後，在瀏覽器開啟
+資料庫每週二、週六 04:00（台北時間）自動備份（ADR 0017）：
+
+| 位置 | 內容 | 保留 | 由誰執行 |
+|---|---|---|---|
+| `gs://<bucket>/recent/` | 每次一份 `sixjars-<yyyyMMdd-HHmmss>.dump` | 30 天 | Cloud Run Job `sixjars-backup` |
+| `gs://<bucket>/monthly/` | 當月第一份成功的 `sixjars-<yyyy-MM>.dump` | 約半年 | 同上 |
+| `OneDrive\Backups\SixJars\` | 上面兩者的複本 | 相同，且 `recent` 至少留最新 5 份；GCS 刪除時不跟著刪 | 你的電腦，每天 12:00，錯過時開機後補跑 |
+
+檔案是 `pg_dump` 的 custom format，含整個資料庫：所有帳本（包含已刪除的資料）、成員、建立者名單、稽核記錄、MCP 授權。**沒有加密**：OneDrive 帳號要開啟兩步驟驗證，這個資料夾不可分享給任何人。Neon 內建的時間點還原只有 6 小時，只適合救剛發生的誤刪。
+
+### 11.1 設定排程備份
+
+前提是已完成第 7.1 節，而且 Docker Desktop 執行中。以 PowerShell 7 執行，最後會實際備份一次：
+
+```powershell
+./scripts/setup-backup.ps1 -ProjectId <gcp-project-id> -AlertEmail <你的 email>
+```
+
+- 可以重複執行。`infra/backup` 有改動時重跑一次，就會建置並換上新的 image；`deploy.yml` 不處理備份。
+- 第一次執行時，剛建立的 service account 可能還沒生效而讓授權或備份失敗，等一分鐘重跑即可。
+- 「超過 5 天沒有成功備份」的告警可能在剛建立時寄出一次（指標要幾分鐘後才查得到），之後會自行解除。
+
+### 11.2 手動備份一次
+
+大量匯入、刪除帳本或執行 migration 之前，先跑一次：
+
+```powershell
+gcloud run jobs execute sixjars-backup --region asia-east1 --wait
+```
+
+### 11.3 複製到 OneDrive
+
+在常開機的電腦上，用**自己的 PowerShell 視窗**執行，會安裝工作排程「SixJars Backup Sync」並立即同步一次：
+
+```powershell
+./scripts/install-backup-sync.ps1 -Bucket <gcp-project-id>-sixjars-backup
+```
+
+使用你已登入的 `gcloud` 帳號，不另外產生金鑰。記錄在 `%LOCALAPPDATA%\SixJars\backup-sync\sync-backups.log`。移除用 `-Uninstall`，已下載的備份會保留。
+
+### 11.4 還原演練（上線當天一次，之後每季一次）
+
+把最新的備份還原到本機的暫時 PostgreSQL container，檢查後刪除，不會碰到任何既有的資料庫：
+
+```powershell
+./scripts/restore-drill.ps1
+```
+
+先設定 `$env:ConnectionStrings__SixJars`（第 9 節）的話，會另外以唯讀方式列出目前資料庫的筆數比較；備份之後又記了帳，筆數有差是正常的。
+
+### 11.5 收到備份失敗的通知時
+
+1. 看最近幾次執行與錯誤。`備份失敗：` 後面是失敗的步驟：
+
+   ```powershell
+   gcloud run jobs executions list --job sixjars-backup --region asia-east1 --limit 5
+   gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="sixjars-backup"' --freshness 7d --limit 30 --format "value(timestamp,textPayload,jsonPayload.message)"
+   ```
+
+2. 常見原因：
+
+   | 症狀 | 處理 |
+   |---|---|
+   | 讀取資料表清單失敗 | 資料庫連不上或密碼已更換：檢查 `sixjars-db`（第 6 節）。值不可加引號 |
+   | `pg_dump` 出現 `permission denied for table` | 新的資料表沒有授權給 `sixjars_app`：補跑第 3.3 節的 `GRANT … ON ALL TABLES` |
+   | `server version mismatch` | 資料庫升了主版本：先升 `infra/backup/Dockerfile` 的 `postgresql18-client`，重跑 `setup-backup.ps1` |
+   | 完全沒有執行記錄 | 檢查排程：`gcloud scheduler jobs describe sixjars-backup --location asia-east1` |
+   | Windows 通知說無法列出 bucket | `gcloud` 登入過期：執行 `gcloud auth login` |
+
+3. 修好後手動備份一次（第 11.2 節）。
+
+### 11.6 災難復原：搬到另一個 PostgreSQL
+
+適用於 Neon 無法使用，或資料損毀且超過 6 小時才發現。目標 PostgreSQL 的主版本要在 18 以上。
+
+1. **選一份備份**。優先用 `recent` 最新的；資料早就壞了就用 `monthly` 往前找。有疑慮時先對它跑一次 `./scripts/restore-drill.ps1 -File <檔案>`。
+2. **如果舊資料庫還連得上，先讓大家停止記帳**，避免新記的帳留在舊資料庫。
+3. **建立新的資料庫與角色**：第 3.3 節的第一段 SQL。角色名稱維持 `sixjars_app`；密碼要重新產生。
+4. **還原**，以擁有資料表的角色（`sixjars_migrator`，或該服務的擁有者角色）連線。會提示輸入密碼，不留在命令列歷史；任何一步失敗就整個不寫入：
+
+   ```powershell
+   docker run --rm -it -v "$env:OneDrive\Backups\SixJars\recent:/backup:ro" postgres:18-alpine pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --password --dbname "host=<host> port=5432 dbname=<資料庫> user=<擁有者角色> sslmode=require" /backup/<檔名>.dump
+   ```
+
+5. **授權**：以同一個角色執行第 3.3 節的第二段 SQL（備份不含授權）。`ALTER DEFAULT PRIVILEGES FOR ROLE` 後面填步驟 4 用的角色。
+6. **補 migration**：備份之後若發過含 migration 的版本，執行第 4 節的 bundle。
+7. **切換正式服務**：替 `sixjars-db` 加一個新版本（第 6 節），停用舊版本，再到 GitHub Actions 重跑最近一次的 Deploy。漏了授權或 migration 時，startup probe 會擋下新 revision。
+8. **確認**：`/health/ready` 回 200、登入後帳戶餘額正確，再補記備份之後的帳。
+9. **讓備份跟上**：手動備份一次（第 11.2 節）。Job 讀的是同一個 secret，不必另外改設定。
+
+資料庫裡的 DataProtection 金鑰由 KMS 包住。GCP 專案不變時，登入與 Claude 的連線都照常。**連 GCP 帳號也失效時**，另外要：
+
+- 用新的 GCP 專案重做第 5–7 節，並在新的 Cloud Run 網址更新 OAuth redirect URI。
+- 部署前在新資料庫執行 `DELETE FROM "DataProtectionKeys";`：舊金鑰已經無法解開。所有人要重新登入。
+- 在 Claude 重新加入 connector（網址變了）。
+- 重做第 11.1 與 11.3 節。
+
+### 11.7 單一帳本的 JSON 備份（手動）
+
+刪除帳本之前，或想要一份可讀的備份時使用。登入後在瀏覽器開啟：
 
 ```text
 https://<cloud-run-host>/api/books/<BookId>/export/backup.json
 ```
 
-會下載 `sixjars-backup-<yyyyMMdd>.json`。內容是整本帳，包含已刪除的資料、成員與稽核記錄，請存放在安全的地方。
-Neon 內建的時間點還原只是額外保障，不能取代這份備份。
+會下載 `sixjars-backup-<yyyyMMdd>.json`，內容是這一本帳，包含已刪除的資料、成員與稽核記錄，**不含**建立者名單與 MCP 授權。
 
 交易明細（給 Excel 看，**不能還原**）：`/api/books/<BookId>/export/transactions.xlsx` 或 `transactions.csv`，可加上 `?from=2026-01-01&to=2026-12-31`。
 
-**還原**：只能還原到「沒有這本帳」的資料庫，例如新的 Neon branch 或新的資料庫。
+還原時會經 Domain 重新驗證，損毀的備份整個不寫入。只能還原到「沒有這本帳」的資料庫；如果是空的資料庫，先完成第 4 節與第 3.3 節。
 
 ```powershell
-# 1. 對空的資料庫先跑 migration（第 4 節），並完成第 3.3 節的授權
-.\efbundle.exe --connection $migrator
-
-# 2. 還原（經 Domain 重新驗證，損毀的備份整個不寫入）
 $env:ConnectionStrings__SixJars = "<目標資料庫的 app 連線字串>"
 dotnet run --project src/SixJars.Cli -- restore-backup --file <備份檔路徑>.json
 ```
-
-建議定期在 Neon branch 上做一次還原演練，確認備份可用。
 
 ---
 
@@ -721,6 +820,7 @@ dotnet run --project src/SixJars.Cli -- restore-backup --file <備份檔路徑>.
   - 前端要新增外部資源（新的字型來源、圖片 CDN、第三方 API）時，要同時改 `SecurityHeaders.ContentSecurityPolicy`，否則瀏覽器會擋下，DevTools console 會出現 `Refused to ... because it violates the following Content Security Policy directive`。
   - HSTS 讓瀏覽器記住「這個網址只走 https」一年；Cloud Run 本來就只有 https，沒有副作用。
 - **角色分離**：Cloud Run 只拿到 `sixjars_app`（DML）的連線字串；`sixjars_migrator`（DDL）只在本機執行 bundle 時使用，不放進 Secret Manager 或 GitHub。
+- **備份**（第 11 節）：檔案沒有加密，存取靠 GCS 的 IAM 與 OneDrive 帳號。備份用的 `sixjars-backup` 只能讀 `sixjars-db`、在備份 bucket 新增檔案與列出檔名，不能讀取或刪除既有的備份。
 - **部署身分**：GitHub Actions 以 WIF 取得短期憑證，不存 service account key；WIF 只信任本 repo `production` environment 的 `v*` tag。`sixjars-deploy` 不能讀任何 secret；app 以 `sixjars-run` 執行，只能讀兩個 secret。
 - **MediatR license key 以明碼出現**在 Cloud Run revision 的設定裡（專案內有 Viewer 權限的人都看得到）；它不是存取憑證，外洩只有授權問題（ADR 0012）。
 - **Forwarded headers**：app 信任任何來源的 `X-Forwarded-Proto`／`X-Forwarded-For`，因為 Cloud Run 的 container 只能經由 Google 前端連到。若改成其他可以直接連到 app 的部署方式，必須改回只信任該 proxy 的 IP（見 `ForwardedHeadersSetup`）。

@@ -1,5 +1,7 @@
 # 正式環境資料庫改用 Neon PostgreSQL，取代 Supabase
 
+> 「備份由使用者手動執行」已由 [ADR 0017](0017-scheduled-database-backup-outside-neon.md) 取代：改為排程備份。
+
 使用者於 2026-10-04 決定：正式環境的 PostgreSQL 改用 Neon 託管，取代 ADR 0004 的 Supabase。ADR 0004 其餘決定不變：應用程式仍部署在 Cloud Run（asia-east1），不採用 Cloud SQL，備份由使用者手動執行。
 
 Neon 同樣只當作純 PostgreSQL 使用（透過 EF Core 連線），不使用 Neon 的 Data API、Auth 或其他附加功能，保留搬到任何 PostgreSQL 的可攜性。程式碼不需要修改，差異只在連線設定與部署文件。
