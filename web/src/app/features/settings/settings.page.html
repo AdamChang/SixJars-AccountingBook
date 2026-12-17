@@ -28,9 +28,10 @@
     </section>
     <section class="downloads">
       <h3>下載</h3>
-      <a matButton="outlined" [href]="exportUrl('transactions.csv')" download>交易明細 CSV</a>
-      <a matButton="outlined" [href]="exportUrl('transactions.xlsx')" download>交易明細 Excel</a>
-      <a matButton="outlined" [href]="exportUrl('backup.json')" download>完整備份</a>
+      <app-transaction-export [bookId]="book().id" />
+      <h4>完整備份</h4>
+      <p class="hint">一律包含整本帳本，不受上方月份影響。</p>
+      <a matButton="outlined" [href]="backupUrl()" download>完整備份</a>
     </section>
     <section class="delete-book">
       <h3>刪除帳本</h3>

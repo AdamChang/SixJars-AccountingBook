@@ -233,6 +233,74 @@ describe('SettingsPage', () => {
     ]);
   });
 
+  // 打開下載分頁；fill 模擬在原生月份欄位輸入，hrefs 依序為 CSV、Excel、完整備份
+  async function setupDownloads() {
+    const ctx = await setup();
+    await ctx.openTab('鎖帳日與資料', '.downloads');
+    const fill = async (field: 'from' | 'to', value: string) => {
+      const input = ctx.el.querySelector<HTMLInputElement>(`input.export-${field}`)!;
+      // 不支援 type=month 的瀏覽器會退回文字框；改成 text 才放得進格式錯誤的值
+      input.type = 'text';
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await ctx.fixture.whenStable();
+    };
+    const links = () => [...ctx.el.querySelectorAll<HTMLAnchorElement>('.downloads a[download]')];
+    const hrefs = () => links().map(a => a.getAttribute('href'));
+    const error = () => ctx.el.querySelector('.downloads .error')?.textContent?.trim() ?? null;
+    return { ...ctx, fill, links, hrefs, error };
+  }
+
+  const EXPORT = `/api/books/${BOOK.id}/export`;
+
+  it.each([
+    { from: '2026-01', to: '2026-03', query: '?fromMonth=202601&toMonth=202603' },
+    { from: '2026-01', to: '2026-01', query: '?fromMonth=202601&toMonth=202601' },
+    { from: '2026-01', to: '', query: '?fromMonth=202601' },
+    { from: '', to: '2026-03', query: '?toMonth=202603' },
+  ])('download_links_carry_month_range $query', async ({ from, to, query }) => {
+    const { fill, hrefs, error } = await setupDownloads();
+    await fill('from', from);
+    await fill('to', to);
+    // 完整備份不受範圍影響
+    expect(hrefs()).toEqual([`${EXPORT}/transactions.csv${query}`, `${EXPORT}/transactions.xlsx${query}`, `${EXPORT}/backup.json`]);
+    expect(error()).toBeNull();
+  });
+
+  it.each([
+    { from: '2026-03', to: '2026-01', message: '結束月份不能早於起始月份' },
+    { from: '2026/01', to: '', message: '請填寫完整的年月，例如 2026-05' },
+    { from: '', to: '2026-13', message: '請填寫完整的年月，例如 2026-05' },
+  ])('invalid_month_range_disables_transaction_downloads $from~$to', async ({ from, to, message }) => {
+    const { fill, hrefs, links, error } = await setupDownloads();
+    await fill('from', from);
+    await fill('to', to);
+    expect(error()).toBe(message);
+    expect(hrefs()).toEqual([null, null, `${EXPORT}/backup.json`]);
+    expect(links().map(a => a.getAttribute('aria-disabled') === 'true')).toEqual([true, true, false]);
+  });
+
+  // 只填了年份：value 是空字串、也不會發出 input 事件，只有 badInput 看得出來；不能默默匯出全部
+  it('partially_filled_month_is_an_error_on_blur', async () => {
+    const { el, fixture, hrefs, error } = await setupDownloads();
+    const input = el.querySelector<HTMLInputElement>('input.export-from')!;
+    Object.defineProperty(input, 'validity', { value: { badInput: true } });
+    input.dispatchEvent(new Event('blur'));
+    await fixture.whenStable();
+    expect(error()).toBe('請填寫完整的年月，例如 2026-05');
+    expect(hrefs()[0]).toBeNull();
+  });
+
+  // 切換分頁再回來，欄位與連結的範圍必須一致，否則會下載到與畫面不同的範圍
+  it('switching_tabs_keeps_month_fields_and_links_consistent', async () => {
+    const { el, fill, hrefs, openTab } = await setupDownloads();
+    await fill('from', '2026-01');
+    await openTab('帳戶', '[data-group="accounts"]');
+    await openTab('鎖帳日與資料', '.downloads');
+    expect(el.querySelector<HTMLInputElement>('input.export-from')!.value).toBe('2026-01');
+    expect(hrefs()[0]).toBe(`${EXPORT}/transactions.csv?fromMonth=202601`);
+  });
+
   const PREVIEW = {
     name: BOOK.name, openingDate: '2026-01-01', lockDate: null, transactions: 0, plannedExpenses: 0,
     recurringPlannedExpenses: 0, categoryBudgets: 0, members: 1, auditEntries: 0,

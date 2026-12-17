@@ -1,4 +1,7 @@
-import { addMonths, budgetMonthOf, lastDayOfBudgetMonth, formatBudgetMonth, parseBudgetMonth, parseDateString, toDateString } from './dates';
+import {
+  addMonths, budgetMonthOf, formatBudgetMonth, keyToMonthInput, lastDayOfBudgetMonth, monthInputToKey, parseBudgetMonth,
+  parseDateString, toDateString,
+} from './dates';
 
 describe('dates', () => {
   it.each([
@@ -60,5 +63,17 @@ describe('dates', () => {
     [202612, '2026-12-31'],
   ])('lastDayOfBudgetMonth(%i)', (month, expected) => {
     expect(lastDayOfBudgetMonth(month)).toBe(expected);
+  });
+});
+
+describe('month input conversion', () => {
+  it('month_input_to_key', () => {
+    expect(monthInputToKey('2026-04')).toBe(202604);
+    expect(monthInputToKey('')).toBeNull();
+  });
+
+  it('key_to_month_input', () => {
+    expect(keyToMonthInput(202604)).toBe('2026-04');
+    expect(keyToMonthInput(null)).toBe('');
   });
 });

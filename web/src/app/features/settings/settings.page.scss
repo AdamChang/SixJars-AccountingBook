@@ -7,6 +7,6 @@ header { display: flex; align-items: center; justify-content: space-between; }
 h3 { margin: 16px 0 4px; font-family: var(--font-serif); font-weight: 700; font-size: 1rem; color: var(--ledger-heading); letter-spacing: 0.08em; }
 .hint { color: var(--mat-sys-on-surface-variant); font-size: 0.875rem; }
 .actions { display: flex; gap: 8px; }
-.downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.downloads h3 { flex-basis: 100%; }
+.downloads h4 { margin: 24px 0 4px; font-size: 0.9375rem; }
+.downloads .hint { margin: 0 0 8px; }
 .delete-book h3 { color: var(--mat-sys-error); }

@@ -22,3 +22,22 @@ test('settings_reorders_account_with_up_button', async ({ page }) => {
   expect(bodies[0]).toEqual({ ids: ['acc-bank', 'acc-cash'] });
   expect(tokens[0]).toBe('e2e-token');
 });
+
+// 月份欄位只填一半時 value 是空字串，要靠瀏覽器的 badInput 才擋得住，jsdom 測不到
+test('export_month_range_updates_links_and_blocks_partial_month', async ({ page }) => {
+  await mockApi(page, {});
+  await page.goto(`/books/${BOOK_ID}/settings?tab=data`);
+  const csv = page.locator('a', { hasText: '交易明細 CSV' });
+  await expect(csv).toHaveAttribute('href', `/api/books/${BOOK_ID}/export/transactions.csv`);
+
+  await page.getByLabel('起始月份').fill('2026-01');
+  await page.getByLabel('結束月份').fill('2026-03');
+  await expect(csv).toHaveAttribute('href', `/api/books/${BOOK_ID}/export/transactions.csv?fromMonth=202601&toMonth=202603`);
+
+  await page.getByLabel('起始月份').fill('');
+  await page.getByLabel('起始月份').focus();
+  await page.keyboard.type('2026');
+  await page.getByLabel('結束月份').focus();
+  await expect(page.getByRole('alert')).toHaveText('請填寫完整的年月，例如 2026-05');
+  await expect(csv).not.toHaveAttribute('href');
+});
