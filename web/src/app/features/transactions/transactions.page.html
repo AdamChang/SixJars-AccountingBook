@@ -1,7 +1,7 @@
 <div class="toolbar">
   <app-month-nav [month]="month()" (monthChange)="changeMonth($event)" />
   <div class="filters">
-    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+    <mat-form-field class="filter-field" [class.applied]="filterTag() !== null" subscriptSizing="dynamic">
       <!-- mat-select 把 null 視為未選取、不顯示「全部…」選項的文字，所以用 placeholder 補上 -->
       <mat-select class="tag-filter" aria-label="標籤篩選" placeholder="全部標籤"
                   [value]="filterTag()?.id ?? null" (valueChange)="changeFilter('tag', $event)">
@@ -11,7 +11,7 @@
         }
       </mat-select>
     </mat-form-field>
-    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+    <mat-form-field class="filter-field" [class.applied]="filterCategory() !== null" subscriptSizing="dynamic">
       <mat-select class="category-filter" aria-label="分類篩選" placeholder="全部分類"
                   [value]="filterCategory()?.id ?? null" (valueChange)="changeFilter('category', $event)">
         <mat-option [value]="null">全部分類</mat-option>
@@ -24,7 +24,7 @@
         }
       </mat-select>
     </mat-form-field>
-    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+    <mat-form-field class="filter-field" [class.applied]="filterAccount() !== null" subscriptSizing="dynamic">
       <mat-select class="account-filter" aria-label="帳戶篩選" placeholder="全部帳戶"
                   [value]="filterAccount()?.id ?? null" (valueChange)="changeFilter('account', $event)">
         <mat-option [value]="null">全部帳戶</mat-option>
@@ -46,7 +46,13 @@
     </p>
   }
   <section class="form-section ledger-sheet">
-    <app-transaction-form [book]="book" (saved)="onSaved($event)" />
+    <!-- 只在窄螢幕顯示；用 CSS 隱藏而不移除表單，收合時保留已輸入的內容 -->
+    <button type="button" class="form-toggle" aria-controls="new-transaction"
+            [attr.aria-expanded]="formOpen()" (click)="formOpen.set(!formOpen())">
+      新增交易
+      <mat-icon aria-hidden="true">{{ formOpen() ? 'expand_less' : 'expand_more' }}</mat-icon>
+    </button>
+    <app-transaction-form id="new-transaction" [class.collapsed]="!formOpen()" [book]="book" (saved)="onSaved($event)" />
   </section>
   <app-transaction-list class="ledger-sheet"
     [transactions]="transactions()"

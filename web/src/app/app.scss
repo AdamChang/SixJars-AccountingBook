@@ -72,32 +72,51 @@
   padding-top: 8px;
 }
 
-// 窄螢幕讓 toolbar 內容換行，高度隨內容增長
+// 窄螢幕分兩列：上列是帳本名稱與最右側的登出，下列是平均分佈的頁籤
 @media (max-width: 599px) {
   .app-bar {
     flex-wrap: wrap;
+    gap: 0;
     height: auto;
-    min-height: 56px;
-    padding-block: 8px;
+    padding: 4px 12px 0;
   }
 
   .email {
     display: none;
   }
 
-  // 帳本名稱、三個頁籤與登出擠在同一列
-  .app-bar {
-    gap: 2px;
-    padding-inline: 12px;
-  }
-
-  .book-name {
-    margin-right: 4px;
-    font-size: 1.1rem;
-  }
-
   .app-bar .mat-mdc-button {
     min-width: 0;
-    padding-inline: 10px;
+    padding-inline: 8px;
+  }
+
+  // 名稱太長時截斷，不把登出擠到下一列
+  .app-bar .book-name {
+    flex: 0 1 auto;
+    max-width: calc(100% - 64px);
+    margin-right: 0;
+    font-size: 1.1rem;
+
+    ::ng-deep .mdc-button__label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .app-bar .logout {
+    font-weight: 400;
+  }
+
+  .nav {
+    order: 1;
+    flex: 1 0 100%;
+    gap: 0;
+  }
+
+  .nav .mat-mdc-button {
+    flex: 1 1 auto;
+    height: 44px;
+    padding-inline: 4px;
   }
 }

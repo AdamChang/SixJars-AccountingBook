@@ -63,15 +63,18 @@ tr.mat-mdc-row.highlighted { animation: row-highlight 2.5s ease-out; }
   to { background-color: transparent; }
 }
 
-// 窄螢幕：同一個 table 改排成兩行清單（不另寫一份 DOM，點擊、刪除、鎖帳行為共用）
+// 窄螢幕：同一個 table 改排成多行清單（不另寫一份 DOM，點擊、刪除、鎖帳行為共用）
 //   第一行：類型 分類            │ 金額 操作
-//   第二行：日期 帳戶 備註        │
+//   第二行：日期 帳戶            │
+//   第三行：標籤 備註（完整顯示、可換行；沒有內容就不佔位置）
 // 斷點對齊上面 table 的 min-width，避免 600–720px 之間還要橫向捲動
 @media (max-width: 719px) {
-  table,
-  tbody {
+  table {
     display: block;
     min-width: 0;
+
+    // tbody 在 MatTable 自己的 template 裡，要 ng-deep 才套得到；否則列寬隨內容縮小、撐不滿紙張
+    ::ng-deep > tbody { display: block; }
   }
 
   tr.mat-mdc-header-row {
@@ -80,8 +83,19 @@ tr.mat-mdc-row.highlighted { animation: row-highlight 2.5s ease-out; }
 
   .sort-field {
     display: block;
-    width: 11em;
-    margin: 8px 0 4px auto;
+    width: 8.5em;
+    margin: 4px 4px 0 auto;
+    @include mat.form-field-overrides((
+      container-height: 40px,
+      container-vertical-padding: 8px,
+      filled-with-label-container-padding-top: 8px,
+      filled-with-label-container-padding-bottom: 8px,
+      filled-container-color: transparent,
+    ));
+    @include mat.select-overrides((trigger-text-size: 0.875rem, trigger-text-tracking: 0));
+
+    ::ng-deep .mat-mdc-text-field-wrapper { padding-inline: 8px; }
+    ::ng-deep .mdc-line-ripple { display: none; }
   }
 
   tr.mat-mdc-row {
@@ -123,17 +137,22 @@ tr.mat-mdc-row.highlighted { animation: row-highlight 2.5s ease-out; }
   .mat-column-note {
     font-size: 0.8125rem;
     color: var(--mat-sys-on-surface-variant);
+  }
+
+  .mat-column-date,
+  .mat-column-account {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .mat-column-date { grid-area: 2 / 1; }
-  .mat-column-account { grid-area: 2 / 2; }
-  .mat-column-note { grid-area: 2 / 3; }
+  .mat-column-account { grid-area: 2 / 2 / 3 / 4; }
+  .mat-column-note { grid-area: 3 / 1 / 4 / 4; overflow-wrap: anywhere; }
+  .mat-column-note.blank { display: none; }
 
   td.amount {
-    grid-area: 1 / 4 / 3 / 5;
+    grid-area: 1 / 4 / 4 / 5;
     align-self: stretch;
     display: flex;
     align-items: center;
@@ -145,7 +164,7 @@ tr.mat-mdc-row.highlighted { animation: row-highlight 2.5s ease-out; }
   }
 
   .actions {
-    grid-area: 1 / 5 / 3 / 6;
+    grid-area: 1 / 5 / 4 / 6;
     text-align: center;
   }
 

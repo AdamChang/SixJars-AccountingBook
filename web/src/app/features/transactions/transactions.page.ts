@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { EMPTY, catchError, filter, map, switchMap, tap } from 'rxjs';
@@ -32,7 +33,7 @@ const bySortOrder = (a: { sortOrder: number }, b: { sortOrder: number }) => a.so
 @Component({
   selector: 'app-transactions-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatButtonModule, MatSelectModule, RouterLink, MonthNav, TransactionForm, TransactionList],
+  imports: [MatButtonModule, MatIconModule, MatSelectModule, RouterLink, MonthNav, TransactionForm, TransactionList],
   templateUrl: './transactions.page.html',
   styleUrl: './transactions.page.scss',
 })
@@ -80,6 +81,8 @@ export class TransactionsPage {
   protected readonly hasFilter = computed(() =>
     this.filterTag() !== null || this.filterCategory() !== null || this.filterAccount() !== null);
   private readonly reload = signal(0);
+  // 只影響窄螢幕：手機主要用來查紀錄，新增表單預設收合；寬螢幕一律展開（見 scss）
+  protected readonly formOpen = signal(false);
 
   // 表單只在初始化／切換類型時套用規則，換帳本必須重建；用 @for 以 book.id 為 key 達成
   protected readonly currentBookAsList = computed(() => {
